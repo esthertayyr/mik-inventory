@@ -698,7 +698,7 @@ export function ReportsScreen({
           </View>
         </View>
       </Modal>
-      <IncentiveReport locationId={locationId} start={range.start.toISOString()} end={range.end.toISOString()} expenses={expenses}/>
+      {!viae && <IncentiveReport locationId={locationId} start={range.start.toISOString()} end={range.end.toISOString()} expenses={expenses}/>}
     </ScrollView>
   );
 }
