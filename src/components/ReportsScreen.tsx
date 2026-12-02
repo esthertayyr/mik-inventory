@@ -86,7 +86,7 @@ const dateTimeText = (value: string) => {
   const date = new Date(value);
   return `${dateText(date)} · ${date.toLocaleTimeString("en-PH", { hour: "2-digit", minute: "2-digit" })}`;
 };
-type ExpenseRecord={expense_date:string;description:string;category:string;amount:number;payment_method:string;notes:string|null};
+type ExpenseRecord={expense_date:string;description:string;category:string;amount:number;payment_method:string;payment_channel?:string|null;notes:string|null};
 type OrderPaymentRecord={payment_date:string;amount:number;payment_method:string;payment_kind:string;payment_reference:string|null;order:{order_number:number;title:string}|null};
 const localDateKey=(date:Date)=>`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
 const csvCell = (value: unknown) =>
@@ -240,7 +240,7 @@ export function ReportsScreen({
         .gte("created_at", start)
         .lt("created_at", end)
         .order("created_at", { ascending: false }),
-      supabase.from("expenses").select("expense_date,description,category,amount,payment_method,notes").eq("location_id",locationId).gte("expense_date",localDateKey(range.start)).lt("expense_date",localDateKey(range.end)).order("expense_date",{ascending:false}),
+      supabase.from("expenses").select("expense_date,description,category,amount,payment_method,payment_channel,notes").eq("location_id",locationId).gte("expense_date",localDateKey(range.start)).lt("expense_date",localDateKey(range.end)).order("expense_date",{ascending:false}),
       supabase.from("order_payments").select("payment_date,amount,payment_method,payment_kind,payment_reference,order:external_orders(order_number,title)").eq("location_id",locationId).gte("payment_date",localDateKey(range.start)).lt("payment_date",localDateKey(range.end)).order("payment_date",{ascending:false}),
     ]);
     if (saleError || damageError || expenseError || orderPaymentError)
@@ -280,6 +280,16 @@ export function ReportsScreen({
   const orderPaymentTotal=orderPayments.reduce((sum,x)=>sum+Number(x.amount),0);
   const moneyReceived=total+orderPaymentTotal;
   const afterExpenses=moneyReceived-expenseTotal;
+  const paymentBalances = (() => {
+    const map = new Map<string,{received:number;spent:number}>();
+    const add=(name:string,received:number,spent:number)=>{const row=map.get(name)??{received:0,spent:0};row.received+=received;row.spent+=spent;map.set(name,row)};
+    const label=(method:string)=>({cash:'Cash',gcash:'GCash',bank:'Bank transfer',other:'Other'}[method]??method);
+    completed.forEach(x=>add(x.payment_channel||label(x.payment_method),Number(x.total),0));
+    orderPayments.forEach(x=>add(label(x.payment_method),Number(x.amount),0));
+    expenses.forEach(x=>add(x.payment_channel||label(x.payment_method),0,Number(x.amount)));
+    return ['Maya','PayPal'].map(name=>({name,...(map.get(name)??{received:0,spent:0})}));
+  })();
+
   const products = useMemo(() => {
     const map = new Map<
       string,
@@ -590,11 +600,7 @@ export function ReportsScreen({
             <Stat label="Order payments" value={peso(orderPaymentTotal)} mobile={mobile} />
             <Stat label="Expenses" value={peso(expenseTotal)} mobile={mobile} />
           </View>
-          <Text style={s.groupLabel}>PAYMENT METHODS</Text>
-          <View style={s.grid}>
-            <Stat label="Cash" value={peso(cash)} mobile={mobile} />
-            <Stat label={viae?"Electronic payments":"GCash"} value={peso(gcash)} mobile={mobile} />
-          </View>
+          {viae ? <><Text style={s.groupLabel}>PAYMENT METHOD BALANCES</Text><Text style={s.empty}>For selected dates: money received minus expenses. Excludes opening balances, fees and unrecorded transfers.</Text>{paymentBalances.map(x=><View key={x.name} style={s.row}><Text style={s.rowName}>{x.name}</Text><Text style={s.rowSmall}>{peso(x.received)} received · {peso(x.spent)} spent</Text><Text style={s.rowValue}>{peso(x.received-x.spent)}</Text></View>)}</> : <><Text style={s.groupLabel}>PAYMENT METHODS</Text><View style={s.grid}><Stat label="Cash" value={peso(cash)} mobile={mobile}/><Stat label="GCash" value={peso(gcash)} mobile={mobile}/></View></>}
           <Text style={s.groupLabel}>SALES ACTIVITY</Text>
           <View style={s.grid}>
             <Stat label="Transactions" value={String(completed.length)} mobile={mobile} />
@@ -604,7 +610,7 @@ export function ReportsScreen({
             <Stat label="Average sale" value={peso(average)} mobile={mobile} />
           </View>
           {orderPayments.length?<><Text style={s.section}>Order payments received</Text>{orderPayments.map((payment,index)=><View key={`${payment.payment_date}-${payment.order?.order_number}-${index}`} style={s.row}><Text style={s.rowName}>{payment.order?`ORD-${payment.order.order_number} · ${payment.order.title}`:"Customer order"}</Text><Text style={s.rowSmall}>{dateText(new Date(`${payment.payment_date}T12:00:00`))} · {payment.payment_method.toUpperCase()}</Text><Text style={s.rowValue}>{peso(Number(payment.amount))}</Text></View>)}</>:null}
-          {expenses.length?<><Text style={s.section}>Expense breakdown</Text>{expenses.map((expense,index)=><View key={`${expense.expense_date}-${expense.description}-${index}`} style={s.row}><Text style={s.rowName}>{expense.description}</Text><Text style={s.rowSmall}>{expense.category} · {expense.payment_method.toUpperCase()}</Text><Text style={s.rowValue}>{peso(Number(expense.amount))}</Text></View>)}</>:null}
+          {expenses.length?<><Text style={s.section}>Expense breakdown</Text>{expenses.map((expense,index)=><View key={`${expense.expense_date}-${expense.description}-${index}`} style={s.row}><Text style={s.rowName}>{expense.description}</Text><Text style={s.rowSmall}>{expense.category} · {(expense.payment_channel||expense.payment_method).toUpperCase()}</Text><Text style={s.rowValue}>{peso(Number(expense.amount))}</Text></View>)}</>:null}
           {period === "weekly" ? (
             <>
               <Text style={s.section}>Sales by day</Text>
