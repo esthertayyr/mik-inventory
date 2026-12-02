@@ -596,11 +596,11 @@ export function ReportsScreen({
           </View>
           <Text style={s.groupLabel}>MONEY</Text>
           <View style={s.grid}>
-            <Stat label="Shop sales" value={peso(total)} mobile={mobile} />
+            <Stat label={viae?"Gross Sales":"Shop sales"} value={peso(total)} mobile={mobile} />
             <Stat label="Order payments" value={peso(orderPaymentTotal)} mobile={mobile} />
             <Stat label="Expenses" value={peso(expenseTotal)} mobile={mobile} />
           </View>
-          {viae ? <><Text style={s.groupLabel}>PAYMENT METHOD BALANCES</Text><Text style={s.empty}>For selected dates: money received minus expenses. Excludes opening balances, fees and unrecorded transfers.</Text>{paymentBalances.map(x=><View key={x.name} style={s.row}><Text style={s.rowName}>{x.name}</Text><Text style={s.rowSmall}>{peso(x.received)} received · {peso(x.spent)} spent</Text><Text style={s.rowValue}>{peso(x.received-x.spent)}</Text></View>)}</> : <><Text style={s.groupLabel}>PAYMENT METHODS</Text><View style={s.grid}><Stat label="Cash" value={peso(cash)} mobile={mobile}/><Stat label="GCash" value={peso(gcash)} mobile={mobile}/></View></>}
+          {viae ? <><Text style={s.groupLabel}>PAYMENT METHODS</Text><View style={s.grid}>{paymentBalances.map(x=><Stat key={x.name} label={x.name} value={peso(x.received-x.spent)} mobile={mobile}/>)}</View></> : <><Text style={s.groupLabel}>PAYMENT METHODS</Text><View style={s.grid}><Stat label="Cash" value={peso(cash)} mobile={mobile}/><Stat label="GCash" value={peso(gcash)} mobile={mobile}/></View></>}
           <Text style={s.groupLabel}>SALES ACTIVITY</Text>
           <View style={s.grid}>
             <Stat label="Transactions" value={String(completed.length)} mobile={mobile} />
