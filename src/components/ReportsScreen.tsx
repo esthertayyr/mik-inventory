@@ -24,6 +24,7 @@ const publicShopName = (value: string | null | undefined) =>
 type Period = "daily" | "weekly" | "monthly" | "custom";
 type SaleItem = {
   product_name: string;
+  catalogue_design_id?: string | null;
   variant_name: string | null;
   selected_letters: string[] | null;
   quantity: number;
@@ -224,7 +225,7 @@ export function ReportsScreen({
       supabase
         .from("sales")
         .select(
-          "id,receipt_number,viae_receipt_number,payment_method,payment_channel,listed_total,total_override_reason,total,status,created_at,voided_at,payment_confirmed_at,payment_reference,staff:profiles!sales_created_by_fkey(display_name),sale_items(product_name,variant_name,selected_letters,quantity,unit_price,line_total)",
+          "id,receipt_number,viae_receipt_number,payment_method,payment_channel,listed_total,total_override_reason,total,status,created_at,voided_at,payment_confirmed_at,payment_reference,staff:profiles!sales_created_by_fkey(display_name),sale_items(catalogue_design_id,product_name,variant_name,selected_letters,quantity,unit_price,line_total)",
         )
         .eq("location_id", locationId)
         .is("archived_at",null)
@@ -292,19 +293,20 @@ export function ReportsScreen({
           : i.selected_letters?.length
             ? `${i.product_name} · ${i.selected_letters.join("")}`
             : i.product_name;
-        const old = map.get(displayName) ?? {
+        const productKey = viae && i.catalogue_design_id ? `${i.catalogue_design_id}:${i.variant_name ?? ""}` : displayName;
+        const old = map.get(productKey) ?? {
           name: displayName,
           units: 0,
           revenue: 0,
         };
         old.units += Number(i.quantity);
         old.revenue += Number(i.line_total);
-        map.set(displayName, old);
+        map.set(productKey, old);
       });
     return [...map.values()].sort(
       (a, b) => b.units - a.units || b.revenue - a.revenue,
     );
-  }, [completed]);
+  }, [completed, viae]);
   const popularLetters = useMemo(() => {
     const map = new Map<string, number>();
     completed.flatMap((sale) => sale.sale_items).forEach((item) => {
@@ -624,7 +626,7 @@ export function ReportsScreen({
                 <Text style={s.rank}>{i + 1}</Text>
                 <Text style={s.rowName}>{p.name}</Text>
                 <Text style={s.rowSmall}>{p.units} sold</Text>
-                <Text style={s.rowValue}>{peso(p.revenue)}</Text>
+                {!viae && <Text style={s.rowValue}>{peso(p.revenue)}</Text>}
               </View>
             ))
           ) : (
