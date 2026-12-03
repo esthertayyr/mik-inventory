@@ -10,7 +10,7 @@ import {useViaeGoogleDrive} from '@/src/lib/viaeGoogleDrive';
 
 type DownloadAsset={label:string;file:string;drivePath?:string};
 type ProductMedia={url:string;path:string;type:'image'|'video';title?:string;sort_order:number};
-type Design={source_metadata:{serial:string;zip?:string;generator?:string;downloads?:DownloadAsset[]};display_title:string|null;internal_only:boolean;reference_price_php:number|null;delivery_asset_metadata:Record<string,unknown>;id:string;catalogue_code:string;title:string;category:string;design_count:number|null;preview_url:string|null;media_assets:ProductMedia[];source_present:boolean;digital_enabled:boolean;printed_enabled:boolean;digital_price_php:number|null;printed_price_php:number|null;preparation_days:number|null;website_status:string;synced_at:string};
+type Design={source_metadata:{private_master_ready?:boolean;serial:string;zip?:string;generator?:string;downloads?:DownloadAsset[]};display_title:string|null;internal_only:boolean;reference_price_php:number|null;delivery_asset_metadata:Record<string,unknown>;id:string;catalogue_code:string;title:string;category:string;design_count:number|null;preview_url:string|null;media_assets:ProductMedia[];source_present:boolean;digital_enabled:boolean;printed_enabled:boolean;digital_price_php:number|null;printed_price_php:number|null;preparation_days:number|null;website_status:string;synced_at:string};
 const labels:Record<string,string>={Charm:'Charms',Font:'Fonts & Letters',Keycaps:'Keycaps',Keychains:'Keychains',Generator:'Generators'};
 const detailFields=[['digitalIncludes','Digital purchase includes'],['printedIncludes','Printed by VIAE · What the customer receives'],['includedDesigns','Included designs · One per line'],['fileFormats','Verified file formats'],['dimensions','Dimensions'],['printingNotes','Printing and assembly notes']] as const;
 const price=(value:number|null)=>value?`₱${value.toLocaleString()}`:'Set price';
@@ -26,6 +26,11 @@ export function ViaeCatalogueScreen({businessId,onBack,canEdit}:{businessId:stri
   setBusy(true);
   setMessage('');
   try {
+   if(!saveCopy && selected.source_metadata.private_master_ready){
+    const url=await files.download(selected.catalogue_code,selected.source_metadata,asset.file,index);
+    if(url){if(Platform.OS==='web')window.location.assign(url);else await Linking.openURL(url);}
+    return;
+   }
    const isMulti=Boolean(selected.source_metadata.downloads?.length);
    const extension=asset.file.split('.').pop()?.toLowerCase()??'';
    const parts=asset.file.split(/[\\/]/);const filename=parts.pop()??'';
@@ -130,6 +135,7 @@ export function ViaeCatalogueScreen({businessId,onBack,canEdit}:{businessId:stri
  const visible=(category==='Archived'?rows.filter(row=>row.website_status==='archived'):activeRows.filter(row=>category==='All'||row.category===category)).filter(row=>`${row.title} ${row.catalogue_code}`.toLowerCase().includes(query.toLowerCase()));
  const selectedDownloads=selected?(()=>{
   const source=selected.source_metadata.downloads?.length?selected.source_metadata.downloads:[{label:'Print files',file:selected.source_metadata.zip||selected.source_metadata.generator||''}].filter(asset=>Boolean(asset.file));
+  if(selected.source_metadata.private_master_ready)return source as DownloadAsset[];
   const codeFiles=drive.files.filter(file=>file.relative_path.startsWith(`${selected.catalogue_code}/`));
   const normalizedName=(value:string)=>value.replace(/^\d+-/,'').toLocaleLowerCase();
   const matched=new Set<string>();

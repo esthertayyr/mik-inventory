@@ -7,7 +7,7 @@ type CatalogueFolder = FileSystemDirectoryHandle & {
   requestPermission(options: { mode: 'read' }): Promise<PermissionState>;
 };
 type CatalogueDownload = { label: string; file: string };
-type CatalogueEntry = { serial: string; zip?: string; generator?: string; downloads?: CatalogueDownload[] };
+type CatalogueEntry = { private_master_ready?: boolean; serial: string; zip?: string; generator?: string; downloads?: CatalogueDownload[] };
 const bucket = 'viae-catalogue-files';
 const privateCopiesKey = 'mik-viae-private-copies';
 
@@ -270,7 +270,7 @@ export function useViaeCatalogueFiles(canEdit: boolean, onSync: () => Promise<vo
   async function download(code: string, source: CatalogueEntry, file: string, index: number) {
     const asset = assetPath(code, file, index, Boolean(source.downloads?.length));
     if (!asset) throw new Error('No downloadable file is linked to this item.');
-    if (canEdit && connected && folder) {
+    if (!source.private_master_ready && canEdit && connected && folder) {
       try {
         const file = await localFile(folder, asset);
         const url = URL.createObjectURL(file);
