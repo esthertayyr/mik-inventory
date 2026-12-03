@@ -7,6 +7,7 @@ Deno.serve(async req=>{
  const key=await admin.rpc('viae_email_worker_key');
  if(key.error||!key.data||req.headers.get('x-viae-worker')!==key.data)return new Response('Unauthorized',{status:401});
  const json=(data:unknown)=>Response.json(data,{headers:{'Cache-Control':'no-store'}});
+ await admin.from('viae_email_jobs').update({status:'failed',last_error:'Delivery worker stopped during the final attempt. Review before retrying.',locked_until:null}).eq('status','processing').gte('attempts',5).lt('locked_until',new Date().toISOString());
  const gmail=await admin.from('viae_gmail_connections').select('google_email').eq('business_id',BUSINESS).maybeSingle();
  if(!gmail.data)return json({waitingForGmail:true,processed:0});
  const claim=await admin.rpc('claim_viae_email_jobs');if(claim.error)return json({error:'Could not claim delivery jobs'});

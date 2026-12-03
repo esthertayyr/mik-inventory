@@ -38,14 +38,14 @@ Deno.serve(async request => {
 
     const { data: enquiry, error: enquiryError } = await admin
       .from("viae_form_submissions")
-      .select("id,form_type,name,email,subject,message,details,created_at")
+      .select("id,form_type,name,email,subject,message,details,created_at,email_notification_parts")
       .eq("id", id)
       .eq("business_id", "3fe4c82d-a659-406b-b290-32d8a49f2bdf")
       .single();
     if (enquiryError || !enquiry) throw enquiryError ?? new Error("Enquiry not found");
 
     const details = enquiry.details && typeof enquiry.details === "object" ? enquiry.details as Record<string, unknown> : {};
-    const attachmentList = Array.isArray(details.attachments) ? details.attachments as Array<{ name?: string }> : [];
+    const attachmentList = Array.isArray(details.attachments) ? details.attachments as Array<{name?:string;storage_path?:string;content_type?:string}> : [];
     const attachmentNames = attachmentList.map(item => `• ${String(item.name || "Reference image").slice(0, 160)}`).join("\n");
     const lines = [
       "A new enquiry was submitted on the VIAE website.",
@@ -60,7 +60,28 @@ Deno.serve(async request => {
       "",
       "Open MIK → VIAE → Website enquiries to review the full enquiry and its private image attachments.",
     ].filter(Boolean).join("\n");
-    await sendViaeGmail(admin,{to:["viaeph@gmail.com"],subject:`[VIAE] New enquiry from ${String(enquiry.name).slice(0,100)}`,text:lines});
+    const batches:Array<Array<{filename:string;content:string;contentType:string}>>=[[]];let batchBytes=0;
+    if(attachmentList.length>12)throw new Error('This submission exceeds the supported image count. Review images in MIK.');
+    for(const image of attachmentList){
+      const path=String(image.storage_path||'');
+      if(!path.startsWith('3fe4c82d-a659-406b-b290-32d8a49f2bdf/'+enquiry.id+'/')||path.includes('..')||!/^3fe4c82d-a659-406b-b290-32d8a49f2bdf\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|png|webp)$/i.test(path))throw new Error('An uploaded image has an invalid private path.');
+      const file=await admin.storage.from('viae-enquiry-attachments').download(path);if(file.error||!file.data)throw new Error('An uploaded image could not be loaded for email.');
+      if(file.data.size>5*1024*1024)throw new Error('An image exceeds the supported 5 MB limit.');
+      if(batchBytes+file.data.size>12*1024*1024&&batches[batches.length-1].length){batches.push([]);batchBytes=0;}
+      const bytes=new Uint8Array(await file.data.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+      const extension=path.split('.').pop();batches[batches.length-1].push({filename:image.name||'Customer-image.'+extension,content:btoa(binary),contentType:extension==='jpg'?'image/jpeg':'image/'+extension});batchBytes+=file.data.size;
+    }
+    const proof=details.source==='maya_payment_proof';
+    const manifest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(attachmentList.map(i=>i.storage_path)))))).map(x=>x.toString(16).padStart(2,'0')).join('');
+    const sentParts={...(enquiry.email_notification_parts||{})};
+    for(let index=0;index<batches.length;index++){
+      const part=manifest+'-'+index;if(sentParts[part])continue;
+      const title=proof?'Payment proof received':'New website enquiry';
+      const suffix=batches.length>1?' / Images '+(index+1)+' of '+batches.length:'';
+      const result=await sendViaeGmail(admin,{to:['viaeph@gmail.com'],replyTo:enquiry.email,title,subject:'[VIAE] '+(proof?'Maya payment proof':'New enquiry')+' from '+String(enquiry.name).slice(0,100)+suffix,text:lines+'\n\n'+(attachmentList.length?'Uploaded images are attached to this email.':'')+(proof?'\nReceipt screenshots are payment evidence; see MIK for payment confirmation status.':''),attachments:batches[index],action:{label:'Open MIK',url:'https://mik-inventory.vercel.app/'}});
+      sentParts[part]=result.id;
+      const saved=await admin.from('viae_form_submissions').update({email_notification_parts:sentParts}).eq('id',id);if(saved.error)throw saved.error;
+    }
     return json({ sent: true });
   } catch (error) {
     if (id) {

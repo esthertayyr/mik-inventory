@@ -40,6 +40,7 @@ Deno.serve(async req=>{
    const params=new URLSearchParams({client_id:Deno.env.get('GOOGLE_CLIENT_ID')!,redirect_uri:redirectUri,response_type:'code',scope:'openid email https://www.googleapis.com/auth/gmail.send',access_type:'offline',prompt:'consent',login_hint:VIAE_EMAIL,state,code_challenge:enc(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)))),code_challenge_method:'S256'});
    return json({authUrl:'https://accounts.google.com/o/oauth2/v2/auth?'+params});
   }
+  if(body.action==='retry'){const r=await admin.from('viae_email_jobs').update({status:'retry',attempts:0,next_attempt_at:new Date().toISOString(),locked_until:null,last_error:null}).eq('business_id',BUSINESS).eq('status','failed');if(r.error)throw r.error;return json({queued:true});}
   if(body.action==='test')return json({sent:true,...await sendViaeGmail(admin,{to:[VIAE_EMAIL],subject:'[VIAE TEST] Gmail connection is working',text:'This test confirms MIK can send email through VIAE Gmail. No payment or real sale was created.'})});
   return json({error:'Unknown email action'},400);
  }catch(error){const message=error instanceof Error?error.message:'Gmail setup failed.';console.error('VIAE Gmail operation failed',message);return req.method==='GET'?redirect(false,message):json({error:message},500);}

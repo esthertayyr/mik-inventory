@@ -1,3 +1,4 @@
+import {viaeEmailHtml} from './viae-email-template.ts';
 export const VIAE_BUSINESS='3fe4c82d-a659-406b-b290-32d8a49f2bdf';
 export const VIAE_EMAIL='viaeph@gmail.com';
 export const enc=(bytes:Uint8Array)=>{let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');};
@@ -11,14 +12,17 @@ export async function gmailAccess(admin:any){
  const response=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:Deno.env.get('GOOGLE_CLIENT_ID')!,client_secret:Deno.env.get('GOOGLE_CLIENT_SECRET')!,refresh_token:await unseal(connection.data.encrypted_refresh_token,key.data),grant_type:'refresh_token'})});
  const result=await response.json();if(!response.ok||!result.access_token){await admin.from('viae_gmail_connections').update({last_error:'Google access expired or was revoked. Reconnect Gmail.'}).eq('business_id',VIAE_BUSINESS);throw new Error('Google access expired or was revoked. Reconnect Gmail in MIK.');}return result.access_token;
 }
-type Mail={to:string[];subject:string;text:string;attachments?:Array<{filename:string;content:string}>};
+type Mail={to:string[];subject:string;text:string;title?:string;replyTo?:string;action?:{label:string;url:string};attachments?:Array<{filename:string;content:string;contentType?:string}>};
 export async function sendViaeGmail(admin:any,mail:Mail){
  if(!mail.to.length||mail.to.some(x=>!/^\S+@[^\s@]+\.[^\s@]+$/.test(x)||/[\r\n<>]/.test(x)))throw new Error('Invalid delivery email.');
  const token=await gmailAccess(admin),boundary='viae_'+crypto.randomUUID();
  const base64=(s:string)=>{let v='';for(const b of new TextEncoder().encode(s))v+=String.fromCharCode(b);return btoa(v);};
  const folded=(s:string)=>s.match(/.{1,76}/g)?.join('\r\n')||'';
- const lines=['From: VIAE <'+VIAE_EMAIL+'>','To: '+mail.to.join(', '),'Subject: =?UTF-8?B?'+base64(mail.subject)+'?=','MIME-Version: 1.0','Content-Type: multipart/mixed; boundary="'+boundary+'"','','--'+boundary,'Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',folded(base64(mail.text))];
- for(const a of mail.attachments||[]){const name=a.filename.replace(/[\r\n"\\]/g,'_');lines.push('--'+boundary,'Content-Type: application/octet-stream; name="'+name+'"','Content-Disposition: attachment; filename="'+name+'"','Content-Transfer-Encoding: base64','',folded(a.content));}
+ const alternative='alt_'+crypto.randomUUID();
+ const lines=['From: VIAE <'+VIAE_EMAIL+'>','To: '+mail.to.join(', '),'Subject: =?UTF-8?B?'+base64(mail.subject)+'?=','MIME-Version: 1.0','Content-Type: multipart/mixed; boundary="'+boundary+'"'];
+ if(mail.replyTo&&/^[^\s@<>\r\n]+@[^\s@<>\r\n]+\.[^\s@<>\r\n]+$/.test(mail.replyTo))lines.push('Reply-To: '+mail.replyTo);
+ lines.push('','--'+boundary,'Content-Type: multipart/alternative; boundary="'+alternative+'"','','--'+alternative,'Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',folded(base64(mail.text)),'--'+alternative,'Content-Type: text/html; charset=UTF-8','Content-Transfer-Encoding: base64','',folded(base64(viaeEmailHtml(mail))),'--'+alternative+'--','');
+ for(const a of mail.attachments||[]){const name=a.filename.replace(/[\r\n"\\]/g,'_');const type=/^image\/(jpeg|png|webp)$/.test(a.contentType||'')?a.contentType:'application/octet-stream';lines.push('--'+boundary,'Content-Type: '+type+'; name="'+name+'"','Content-Disposition: attachment; filename="'+name+'"','Content-Transfer-Encoding: base64','',folded(a.content));}
  lines.push('--'+boundary+'--','');
  const response=await fetch('https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'message/rfc822'},body:lines.join('\r\n')});
  const result=await response.json();
