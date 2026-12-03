@@ -19,6 +19,8 @@ async function googleJson(url: string, init?: RequestInit) {
 }
 
 Deno.serve(async request => {
+  const gmailQuery=new URL(request.url);
+  if((gmailQuery.searchParams.get('state')||'').startsWith('gm_'))return new Response(null,{status:303,headers:{Location:Deno.env.get('SUPABASE_URL')+'/functions/v1/viae-gmail-connector?'+gmailQuery.searchParams.toString(),'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
   const base = Deno.env.get("SUPABASE_URL")!;
   const admin = createClient(base, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   let returnTo = "https://mik-inventory.vercel.app/";

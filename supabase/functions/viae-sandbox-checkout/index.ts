@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {createClient} from "npm:@supabase/supabase-js@2.49.4";
 
+import {sendViaeGmail} from '../_shared/viae-email.ts';
 const BUSINESS="3fe4c82d-a659-406b-b290-32d8a49f2bdf";
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"content-type, authorization, apikey, x-client-info, x-viae-test-key","Access-Control-Allow-Methods":"POST, OPTIONS"};
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json","Cache-Control":"no-store"}});
@@ -33,8 +34,9 @@ Deno.serve(async req=>{
    if(session.error||!session.data)return json({error:'Private test access required. Open the test from MIK.'},403);
   }
   if(body.action==="status"){
+   const gmail=await admin.from('viae_gmail_connections').select('google_email').eq('business_id',BUSINESS).maybeSingle();
    const products=await admin.from("viae_design_catalogue").select("id,catalogue_code,title,digital_price_php,digital_price_usd_override,source_metadata").eq("business_id",BUSINESS).eq("website_status","published").eq("digital_enabled",true);check(products.error);
-   return json({mode:"sandbox",clientId:config.data.client_id,emailConfigured:!!Deno.env.get("RESEND_API_KEY"),products:products.data.filter(p=>p.digital_price_php&&p.source_metadata?.private_master_ready).map(({source_metadata,...p})=>({...p,fileCount:source_metadata.master_files?.length||0}))});
+   return json({mode:"sandbox",clientId:config.data.client_id,emailConfigured:!!gmail.data,products:products.data.filter(p=>p.digital_price_php&&p.source_metadata?.private_master_ready).map(({source_metadata,...p})=>({...p,fileCount:source_metadata.master_files?.length||0}))});
   }
   const auth=await fetch("https://api-m.sandbox.paypal.com/v1/oauth2/token",{method:"POST",headers:{Authorization:"Basic "+btoa(config.data.client_id+":"+config.data.client_secret),"Content-Type":"application/x-www-form-urlencoded"},body:"grant_type=client_credentials"});
   const token=await auth.json();if(!auth.ok||!token.access_token)throw new Error("PayPal sandbox credentials were rejected");
@@ -79,8 +81,8 @@ Deno.serve(async req=>{
   }
   if(!order.email_id){
    let emailError="Email service is not configured";
-   const resend=Deno.env.get("RESEND_API_KEY");
-   if(resend){
+   const gmail=await admin.from('viae_gmail_connections').select('google_email').eq('business_id',BUSINESS).maybeSingle();
+   if(gmail.data){
     const termsResponse=await fetch("https://viaeph.com/viae-studio/VIAE-Purchase-Terms-v1.md");
     if(!termsResponse.ok)throw new Error("Purchase terms could not be loaded");
     const terms=await termsResponse.text();
@@ -88,8 +90,8 @@ Deno.serve(async req=>{
     // Email providers impose attachment limits. Large purchases use the same private file downloads.
     const bytes=order.delivery.reduce((n:number,f:any)=>n+Number(f.bytes||0),0);
     if(bytes<15_000_000){for(const f of order.delivery){const data=await admin.storage.from("viae-catalogue-files").download(f.key);check(data.error);const a=new Uint8Array(await data.data.arrayBuffer());let bin="";for(let i=0;i<a.length;i+=8192)bin+=String.fromCharCode(...a.subarray(i,i+8192));attachments.push({filename:f.name,content:btoa(bin)});}}
-    const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+resend,"Content-Type":"application/json","Idempotency-Key":"viae-sandbox-"+order.id},body:JSON.stringify({from:"VIAE <onboarding@resend.dev>",to:["viaeph@gmail.com"],subject:"[TEST ONLY] VIAE paid order "+order.id.slice(0,8),text:["SANDBOX TEST - no real payment and excluded from real sales.",...order.items.map((i:any)=>i.code+" - "+i.title),order.currency+" "+order.amount,"Payment capture: "+order.capture_id,"Your working files (private links expire in 7 days):",...order.delivery.map((f:any)=>f.name+"\n"+f.url),"Purchase terms are attached."].join("\n\n"),attachments})});
-    const result=await response.json();if(response.ok){const u=await admin.from("viae_sandbox_orders").update({email_id:result.id,email_error:null,status:"delivered"}).eq("id",order.id).select().single();check(u.error);order=u.data;emailError="";}else emailError="Email provider: "+(result.message||response.status);
+    const result=await sendViaeGmail(admin,{to:["viaeph@gmail.com"],subject:"[TEST ONLY] VIAE paid order "+order.id.slice(0,8),text:["SANDBOX TEST - no real payment and excluded from real sales.",...order.items.map((i:any)=>i.code+" - "+i.title),order.currency+" "+order.amount,"Payment capture: "+order.capture_id,"Your working files (private links expire in 7 days):",...order.delivery.map((f:any)=>f.name+"\n"+f.url),"Purchase terms are attached."].join("\n\n"),attachments});
+    const u=await admin.from("viae_sandbox_orders").update({email_id:result.id,email_error:null,status:"email_submitted"}).eq("id",order.id).select().single();check(u.error);order=u.data;emailError="";
    }
    if(emailError){const u=await admin.from("viae_sandbox_orders").update({email_error:emailError}).eq("id",order.id);check(u.error);order.email_error=emailError;}
   }

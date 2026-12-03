@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 
+import {sendViaeGmail} from '../_shared/viae-email.ts';
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -22,8 +23,7 @@ Deno.serve(async request => {
 
     const url = Deno.env.get("SUPABASE_URL");
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-    const resendKey = Deno.env.get("RESEND_API_KEY");
-    if (!url || !serviceKey || !resendKey) return json({ error: "Email service is not configured" }, 503);
+    if (!url || !serviceKey) return json({ error: "Email service is not configured" }, 503);
     const admin = createClient(url, serviceKey);
     const { data: claim, error: claimError } = await admin
       .from("viae_form_submissions")
@@ -60,17 +60,7 @@ Deno.serve(async request => {
       "",
       "Open MIK → VIAE → Website enquiries to review the full enquiry and its private image attachments.",
     ].filter(Boolean).join("\n");
-    const emailResponse = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        from: "VIAE Enquiries <onboarding@resend.dev>",
-        to: ["viaeph@gmail.com"],
-        subject: `[VIAE] New enquiry from ${String(enquiry.name).slice(0, 100)}`,
-        text: lines,
-      }),
-    });
-    if (!emailResponse.ok) throw new Error(`Email provider returned ${emailResponse.status}`);
+    await sendViaeGmail(admin,{to:["viaeph@gmail.com"],subject:`[VIAE] New enquiry from ${String(enquiry.name).slice(0,100)}`,text:lines});
     return json({ sent: true });
   } catch (error) {
     if (id) {
