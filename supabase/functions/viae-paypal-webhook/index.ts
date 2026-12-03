@@ -13,7 +13,7 @@ Deno.serve(async req=>{
  await admin.from('viae_paypal_webhook_events').upsert({id:event.id,event_type:event.event_type},{onConflict:'id',ignoreDuplicates:true});
  const paypalId=event.resource?.supplementary_data?.related_ids?.order_id||(event.event_type==='CHECKOUT.ORDER.APPROVED'?event.resource?.id:null);
  let query=admin.from('viae_web_orders').select('id').eq('test_mode',false);
- if(paypalId)query=query.eq('paypal_order_id',paypalId);else if(event.resource?.id)query=query.eq('capture_id',event.resource.id);else throw new Error('Missing PayPal reference');
+ if(paypalId)query=query.eq('paypal_order_id',paypalId);else if(event.resource?.id)query=query.eq('capture_id',event.resource?.supplementary_data?.related_ids?.capture_id||event.resource.id);else throw new Error('Missing PayPal reference');
  const found=await query.maybeSingle();if(found.error)throw found.error;
  if(found.data){
  if(['PAYMENT.CAPTURE.COMPLETED','CHECKOUT.ORDER.APPROVED'].includes(event.event_type)){
