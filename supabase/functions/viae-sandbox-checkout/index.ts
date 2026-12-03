@@ -55,7 +55,7 @@ Deno.serve(async req=>{
    for(const file of files){
     const raw=Array.from(crypto.getRandomValues(new Uint8Array(32))).map(x=>x.toString(16).padStart(2,"0")).join("");
     const filename=String(file.file).split(/[\\/]/).pop();
-    const grant=await admin.from("viae_customer_downloads").insert({token_hash:await hash(raw),relative_path:file.storage_key,file_name:filename,test_mode:true,payment_verified:true,expires_at:new Date(Date.now()+7*86400000).toISOString(),download_limit:10});check(grant.error);
+    const grant=await admin.from("viae_customer_downloads").insert({business_id:BUSINESS,token_hash:await hash(raw),relative_path:file.storage_key,file_name:filename,test_mode:true,payment_verified:true,expires_at:new Date(Date.now()+7*86400000).toISOString(),download_limit:10});check(grant.error);
     delivery.push({name:filename,url:Deno.env.get("SUPABASE_URL")+"/functions/v1/viae-customer-download?token="+raw,bytes:file.bytes,key:file.storage_key});
    }
    const updated=await admin.from("viae_sandbox_orders").update({delivery}).eq("id",order.id).select().single();check(updated.error);order=updated.data;
@@ -74,7 +74,7 @@ Deno.serve(async req=>{
     const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+resend,"Content-Type":"application/json","Idempotency-Key":"viae-sandbox-"+order.id},body:JSON.stringify({from:"VIAE <onboarding@resend.dev>",to:["viaeph@gmail.com"],subject:"[TEST ONLY] VIAE paid order "+order.id.slice(0,8),text:["SANDBOX TEST - no real payment and excluded from real sales.",...order.items.map((i:any)=>i.code+" - "+i.title),order.currency+" "+order.amount,"Payment capture: "+order.capture_id,"Your working files (private links expire in 7 days):",...order.delivery.map((f:any)=>f.name+"\n"+f.url),"Purchase terms are attached."].join("\n\n"),attachments})});
     const result=await response.json();if(response.ok){const u=await admin.from("viae_sandbox_orders").update({email_id:result.id,email_error:null,status:"delivered"}).eq("id",order.id).select().single();check(u.error);order=u.data;emailError="";}else emailError="Email provider: "+(result.message||response.status);
    }
-   if(emailError){const u=await admin.from("viae_sandbox_orders").update({email_error:emailError}).eq("id",order.id);check(u.error);}
+   if(emailError){const u=await admin.from("viae_sandbox_orders").update({email_error:emailError}).eq("id",order.id);check(u.error);order.email_error=emailError;}
   }
   return json({mode:"sandbox",paid:true,orderId:order.paypal_order_id,captureId:order.capture_id,files:order.delivery.map(({key,...f}:any)=>f),termsUrl:"https://viaeph.com/viae-studio/VIAE-Purchase-Terms-v1.md",emailAccepted:!!order.email_id,emailError:order.email_error||null});
  }catch(error){console.error("VIAE sandbox operation failed",error instanceof Error?error.message:"Unknown error");return json({error:error instanceof Error?error.message:"Test checkout failed"},500);}
