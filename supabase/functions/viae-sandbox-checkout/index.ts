@@ -38,10 +38,10 @@ Deno.serve(async req=>{
    const products=await admin.from("viae_design_catalogue").select("id,catalogue_code,title,digital_price_php,digital_price_usd_override,source_metadata").eq("business_id",BUSINESS).eq("website_status","published").eq("digital_enabled",true);check(products.error);
    return json({mode:"sandbox",clientId:config.data.client_id,emailConfigured:!!gmail.data,products:products.data.filter(p=>p.digital_price_php&&p.source_metadata?.private_master_ready).map(({source_metadata,...p})=>({...p,fileCount:source_metadata.master_files?.length||0}))});
   }
-  const auth=await fetch("https://api-m.sandbox.paypal.com/v1/oauth2/token",{method:"POST",headers:{Authorization:"Basic "+btoa(config.data.client_id+":"+config.data.client_secret),"Content-Type":"application/x-www-form-urlencoded"},body:"grant_type=client_credentials"});
-  const token=await auth.json();if(!auth.ok||!token.access_token)throw new Error("PayPal sandbox credentials were rejected");
+  let accessToken='';
   const paypal=async(path:string,options:RequestInit={})=>{
-   const response=await fetch("https://api-m.sandbox.paypal.com"+path,{...options,headers:{Authorization:"Bearer "+token.access_token,"Content-Type":"application/json",...options.headers}});
+   if(!accessToken){const auth=await fetch("https://api-m.sandbox.paypal.com/v1/oauth2/token",{method:"POST",headers:{Authorization:"Basic "+btoa(config.data.client_id+":"+config.data.client_secret),"Content-Type":"application/x-www-form-urlencoded"},body:"grant_type=client_credentials"});const token=await auth.json();if(!auth.ok||!token.access_token)throw new Error("PayPal sandbox credentials were rejected");accessToken=token.access_token;}
+   const response=await fetch("https://api-m.sandbox.paypal.com"+path,{...options,headers:{Authorization:"Bearer "+accessToken,"Content-Type":"application/json",...options.headers}});
    const value=await response.json();if(!response.ok)throw new Error("PayPal sandbox: "+(value.details?.[0]?.issue||value.name||response.status));return value;
   };
   if(body.action==="create"){
@@ -79,7 +79,9 @@ Deno.serve(async req=>{
    }
    const updated=await admin.from("viae_sandbox_orders").update({delivery}).eq("id",order.id).select().single();check(updated.error);order=updated.data;
   }
-  if(!order.email_id){
+  if(!order.email_id&&body.action==='delivery'){
+   const workerKey=await admin.rpc('viae_email_worker_key');
+   if(!workerKey.data||req.headers.get('x-viae-worker')!==workerKey.data)return json({error:'Server delivery access required'},403);
    let emailError="Email service is not configured";
    const gmail=await admin.from('viae_gmail_connections').select('google_email').eq('business_id',BUSINESS).maybeSingle();
    if(gmail.data){
@@ -95,6 +97,6 @@ Deno.serve(async req=>{
    }
    if(emailError){const u=await admin.from("viae_sandbox_orders").update({email_error:emailError}).eq("id",order.id);check(u.error);order.email_error=emailError;}
   }
-  return json({mode:"sandbox",paid:true,orderId:order.paypal_order_id,captureId:order.capture_id,files:order.delivery.map(({key,...f}:any)=>f),termsUrl:"https://viaeph.com/viae-studio/VIAE-Purchase-Terms-v1.md",emailAccepted:!!order.email_id,emailError:order.email_error||null});
+  return json({mode:"sandbox",paid:true,orderId:order.paypal_order_id,captureId:order.capture_id,files:order.delivery.map(({key,...f}:any)=>f),termsUrl:"https://viaeph.com/viae-studio/VIAE-Purchase-Terms-v1.md",emailAccepted:!!order.email_id,emailQueued:!order.email_id,emailError:order.email_error||null});
  }catch(error){console.error("VIAE sandbox operation failed",error instanceof Error?error.message:"Unknown error");return json({error:error instanceof Error?error.message:"Test checkout failed"},500);}
 });

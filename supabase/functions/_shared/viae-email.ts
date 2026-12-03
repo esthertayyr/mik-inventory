@@ -20,7 +20,7 @@ export async function sendViaeGmail(admin:any,mail:Mail){
  const lines=['From: VIAE <'+VIAE_EMAIL+'>','To: '+mail.to.join(', '),'Subject: =?UTF-8?B?'+base64(mail.subject)+'?=','MIME-Version: 1.0','Content-Type: multipart/mixed; boundary="'+boundary+'"','','--'+boundary,'Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',folded(base64(mail.text))];
  for(const a of mail.attachments||[]){const name=a.filename.replace(/[\r\n"\\]/g,'_');lines.push('--'+boundary,'Content-Type: application/octet-stream; name="'+name+'"','Content-Disposition: attachment; filename="'+name+'"','Content-Transfer-Encoding: base64','',folded(a.content));}
  lines.push('--'+boundary+'--','');
- const response=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({raw:enc(new TextEncoder().encode(lines.join('\r\n')))})});
+ const response=await fetch('https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'message/rfc822'},body:lines.join('\r\n')});
  const result=await response.json();
  if(!response.ok){const message=String(result.error?.message||'Gmail could not send this message');await admin.from('viae_gmail_connections').update({last_error:message.slice(0,300)}).eq('business_id',VIAE_BUSINESS);throw new Error(message);}
  await admin.from('viae_gmail_connections').update({last_error:null,last_sent_at:new Date().toISOString()}).eq('business_id',VIAE_BUSINESS);

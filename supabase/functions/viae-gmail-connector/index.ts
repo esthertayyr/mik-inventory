@@ -32,7 +32,7 @@ Deno.serve(async req=>{
   const member=await admin.from('business_memberships').select('role').eq('business_id',BUSINESS).eq('user_id',auth.data.user.id).maybeSingle();
   if(member.data?.role!=='owner')return json({error:'Only a VIAE owner can manage outgoing email.'},403);
   const body=await req.json();
-  if(body.action==='status'){const c=await admin.from('viae_gmail_connections').select('google_email,connected_at,last_error,last_sent_at').eq('business_id',BUSINESS).maybeSingle();if(c.error)throw c.error;return json({connected:!!c.data,...c.data});}
+  if(body.action==='status'){const c=await admin.from('viae_gmail_connections').select('google_email,connected_at,last_error,last_sent_at').eq('business_id',BUSINESS).maybeSingle();if(c.error)throw c.error;const jobs=await admin.from('viae_email_jobs').select('status,last_error').eq('business_id',BUSINESS);return json({connected:!!c.data,...c.data,queued:jobs.data?.filter(j=>['queued','processing','retry'].includes(j.status)).length||0,failed:jobs.data?.filter(j=>j.status==='failed').length||0,lastDeliveryError:jobs.data?.find(j=>j.status==='failed')?.last_error||null});}
   if(body.action==='start'){
    if(!Deno.env.get('GOOGLE_CLIENT_ID')||!Deno.env.get('GOOGLE_CLIENT_SECRET'))return json({error:'Secure Google settings are missing.'},503);
    const state='gm_'+enc(crypto.getRandomValues(new Uint8Array(32))),verifier=enc(crypto.getRandomValues(new Uint8Array(48)));
