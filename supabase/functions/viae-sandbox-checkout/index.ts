@@ -13,8 +13,25 @@ Deno.serve(async req=>{
  try{
   const admin=createClient(Deno.env.get("SUPABASE_URL")!,Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const config=await admin.rpc("viae_sandbox_credentials");check(config.error);
-  if(!config.data?.access||req.headers.get("x-viae-test-key")!==config.data.access)return json({error:"Private test access required"},403);
   const body=await req.json();
+  if(body.action==='session'){
+   const authorization=req.headers.get('authorization')||'';
+   const user=await admin.auth.getUser(authorization.replace(/^Bearer /i,''));
+   if(user.error||!user.data.user)return json({error:'Sign in to MIK first'},401);
+   const scoped=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_ANON_KEY')!,{global:{headers:{Authorization:authorization}}});
+   const member=await scoped.rpc('is_business_member',{p_business_id:BUSINESS});
+   const platform=await scoped.rpc('is_platform_admin');
+   if(member.data!==true&&platform.data!==true)return json({error:'VIAE team access required'},403);
+   const raw=Array.from(crypto.getRandomValues(new Uint8Array(32))).map(x=>x.toString(16).padStart(2,'0')).join('');
+   const saved=await admin.from('viae_sandbox_sessions').insert({token_hash:await hash(raw),expires_at:new Date(Date.now()+3600000).toISOString(),created_by:user.data.user.id});check(saved.error);
+   return json({access:raw});
+  }
+  const access=req.headers.get('x-viae-test-key')||'';
+  if(!config.data?.access)return json({error:'Private test access is not configured'},503);
+  if(access!==config.data.access){
+   const session=await admin.from('viae_sandbox_sessions').select('expires_at').eq('token_hash',await hash(access)).gt('expires_at',new Date().toISOString()).maybeSingle();
+   if(session.error||!session.data)return json({error:'Private test access required. Open the test from MIK.'},403);
+  }
   if(body.action==="status"){
    const products=await admin.from("viae_design_catalogue").select("id,catalogue_code,title,digital_price_php,digital_price_usd_override,source_metadata").eq("business_id",BUSINESS).eq("website_status","published").eq("digital_enabled",true);check(products.error);
    return json({mode:"sandbox",clientId:config.data.client_id,emailConfigured:!!Deno.env.get("RESEND_API_KEY"),products:products.data.filter(p=>p.digital_price_php&&p.source_metadata?.private_master_ready).map(({source_metadata,...p})=>({...p,fileCount:source_metadata.master_files?.length||0}))});
