@@ -11,7 +11,7 @@ import {useViaeGoogleDrive} from '@/src/lib/viaeGoogleDrive';
 type DownloadAsset={label:string;file:string;drivePath?:string};
 type ProductMedia={url:string;path:string;type:'image'|'video';title?:string;sort_order:number};
 type Design={source_metadata:{private_master_ready?:boolean;serial:string;zip?:string;generator?:string;downloads?:DownloadAsset[]};display_title:string|null;internal_only:boolean;reference_price_php:number|null;delivery_asset_metadata:Record<string,unknown>;id:string;catalogue_code:string;title:string;category:string;design_count:number|null;preview_url:string|null;media_assets:ProductMedia[];source_present:boolean;digital_enabled:boolean;printed_enabled:boolean;digital_price_php:number|null;printed_price_php:number|null;preparation_days:number|null;website_status:string;synced_at:string};
-const labels:Record<string,string>={Charm:'Charms',Font:'Fonts & Letters',Keycaps:'Keycaps',Keychains:'Keychains',Generator:'Generators'};
+const labels:Record<string,string>={Charm:'Charms',Font:'Fonts & Letters',Keycaps:'Keycaps',Keychains:'Keychains','Custom File':'Custom File','Custom Design':'Custom File','Full Set':'Complete Sets',Generator:'Generators'};
 const detailFields=[['digitalIncludes','Digital purchase includes'],['printedIncludes','Printed by VIAE · What the customer receives'],['includedDesigns','Included designs · One per line'],['fileFormats','Verified file formats'],['dimensions','Dimensions'],['printingNotes','Printing and assembly notes']] as const;
 const price=(value:number|null)=>value?`₱${value.toLocaleString()}`:'Set price';
 export function ViaeCatalogueScreen({businessId,onBack,canEdit}:{businessId:string;onBack:()=>void;canEdit:boolean}){

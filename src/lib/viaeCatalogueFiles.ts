@@ -11,6 +11,16 @@ type CatalogueEntry = { master_files?: Array<{storage_key?:string}>; private_mas
 const bucket = 'viae-catalogue-files';
 const privateCopiesKey = 'mik-viae-private-copies';
 
+async function customerManifestFile(folder: CatalogueFolder): Promise<File> {
+  try {
+    const publicFolder = await folder.getDirectoryHandle('Public_Catalogue');
+    return await (await publicFolder.getFileHandle('Catalogue_Data.json')).getFile();
+  } catch (error) {
+    if ((error as DOMException).name !== 'NotFoundError') throw error;
+    return await (await folder.getFileHandle('Catalogue_Data.json')).getFile();
+  }
+}
+
 function savedCopies(): Record<string, string> {
   return JSON.parse(localStorage.getItem(privateCopiesKey) ?? '{}');
 }
@@ -140,7 +150,7 @@ export function useViaeCatalogueFiles(canEdit: boolean, onSync: () => Promise<vo
         setConnected(false);
         return;
       }
-      const file = await (await folder.getFileHandle('Catalogue_Data.json')).getFile();
+      const file = await customerManifestFile(folder);
       const contents = await file.text();
       const { sets } = JSON.parse(contents);
       if (!Array.isArray(sets) || sets.length === 0) throw new Error('Catalogue_Data.json has no entries.');
@@ -164,7 +174,7 @@ export function useViaeCatalogueFiles(canEdit: boolean, onSync: () => Promise<vo
           });
           if (error) throw new Error(error.message);
           await onSync();
-          showMessage(`${data} catalogue entries synced from the VIAE folder.`);
+          showMessage(`${data} customer catalogue entries synced from the VIAE folder.`);
         } else {
           showMessage('Private file-library manifest detected. Catalogue records were left unchanged; linked files are ready to upload to MIK.');
         }
@@ -210,7 +220,7 @@ export function useViaeCatalogueFiles(canEdit: boolean, onSync: () => Promise<vo
         setConnected(false);
         throw new Error('Reconnect the VIAE folder to continue.');
       }
-      const file = await (await folder.getFileHandle('Catalogue_Data.json')).getFile();
+      const file = await customerManifestFile(folder);
       const { sets } = JSON.parse(await file.text());
       if (!Array.isArray(sets) || !sets.length) throw new Error('Catalogue_Data.json has no entries.');
       const aliases: Record<string, string> = { C099: 'G002', C101: 'G003' };
