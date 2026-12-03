@@ -15,6 +15,7 @@ Deno.serve(async req=>{
  for(const job of claim.data||[]){
   try{
    let name='notify-viae-enquiry',body:any={submissionId:job.reference_id},headers:any={'Content-Type':'application/json'};
+   if(job.kind==='customer_order'){name='viae-web-checkout';body={action:'delivery',orderId:job.reference_id};headers['x-viae-worker']=key.data;}
    if(job.kind==='sandbox_order'){
     const order=await admin.from('viae_sandbox_orders').select('paypal_order_id,capture_id').eq('id',job.reference_id).single();
     if(order.error||!order.data.capture_id)throw new Error('Verified payment not found; no delivery made');
@@ -22,7 +23,7 @@ Deno.serve(async req=>{
     name='viae-sandbox-checkout';body={action:'delivery',orderId:order.data.paypal_order_id};headers['x-viae-test-key']=config.data.access;headers['x-viae-worker']=key.data;
    }
    const response=await fetch(Deno.env.get('SUPABASE_URL')+'/functions/v1/'+name,{method:'POST',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(90000)});
-   const result=await response.json();if(!response.ok||result.error||job.kind==='sandbox_order'&&!result.emailAccepted)throw new Error(result.error||result.emailError||'Email not accepted');
+   const result=await response.json();if(!response.ok||result.error||['sandbox_order','customer_order'].includes(job.kind)&&!result.emailAccepted)throw new Error(result.error||result.emailError||'Email not accepted');
    await admin.from('viae_email_jobs').update({status:'sent',last_error:null,locked_until:null,updated_at:new Date().toISOString()}).eq('id',job.id);sent++;
   }catch(error){
    const message=error instanceof Error?error.message:'Email delivery failed';

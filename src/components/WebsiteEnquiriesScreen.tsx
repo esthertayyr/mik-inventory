@@ -4,6 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "@/src/lib/supabase";
 import { Text, TextInput } from "@/src/components/AppTypography";
 import { ViaeSandboxOrders } from "./ViaeSandboxOrders";
+import { ViaeWebOrders } from "./ViaeWebOrders";
 import { ViaeGmailConnection } from "./ViaeGmailConnection";
 
 type Status = "new" | "in_progress" | "resolved";
@@ -64,6 +65,7 @@ export function WebsiteEnquiriesScreen({ businessId, onBack }: { businessId: str
     <Pressable onPress={onBack} style={s.back}><Ionicons name="arrow-back" size={18} color="#650f1c"/><Text style={s.backText}>Back to VIAE</Text></Pressable>
     <View style={s.header}><View style={s.flex}><Text style={s.kicker}>VIAE WEBSITE</Text><Text style={s.title}>Website enquiries</Text><Text style={s.help}>Shop bags, reseller package requests and custom enquiries from the VIAE website. Requests are not paid orders. Review prices and shipping before creating an order.</Text></View><Pressable accessibilityRole="button" accessibilityLabel="Refresh enquiries" onPress={() => void load()} style={s.refresh}><Ionicons name="refresh" size={19} color="#650f1c"/></Pressable></View>
     <ViaeGmailConnection/>
+    <ViaeWebOrders businessId={businessId}/>
     <ViaeSandboxOrders businessId={businessId}/>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filters}>{filters.map(item=><Pressable key={item.id} onPress={()=>setFilter(item.id)} style={[s.filter,filter===item.id&&s.filterActive]}><Text style={[s.filterText,filter===item.id&&s.filterTextActive]}>{item.label}{item.id==="new"?` · ${rows.filter(row=>row.status==="new").length}`:""}</Text></Pressable>)}</ScrollView>
     {error?<Text accessibilityLiveRegion="polite" style={s.error}>{error}</Text>:null}
