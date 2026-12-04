@@ -19,7 +19,7 @@ Scope: laptop checkout process. Mobile layout review follows separately.
 - Live PayPal webhook registered, signature verification required; capture recovery and refund/reversal download revocation implemented. A genuine live signed webhook and real-money charge have not been tested.
 
 ## Launch gate
-Live PayPal and public automatic receipt acceptance remain disabled pending production Gmail setup and final release check. Google OAuth app was observed in Testing, which limits refresh-token lifetime. Branding, homepage, privacy and terms URLs were saved; moving to Production requires owner confirmation, then Gmail should be reconnected and tested.
+Release update - 4 December 2026: Google app observed In production. Gmail reconnected at 05:03 UTC with a successful test send at 05:03:38 UTC. Live PayPal credentials and registered webhook checked successfully. Live PayPal and public automatic receipt acceptance enabled. Unpaid live connection order 57ce8cbb-1850-4760-a5a5-3209d1677280 successfully created a USD13 PayPal order; it was then marked as a test connection check, with no approval, capture or sale. No real-money payment has been made by the agent.
 
 ## Limits
 Gmail attachment size requires large purchases to use private expiring download links; smaller purchases include actual working-file attachments. Screenshot validation is not bank confirmation. Email acceptance and received test inbox were verified; continuous delivery cannot be guaranteed against provider outages or revoked authorization. MIK exposes waiting/failed delivery status and retry.
