@@ -23,3 +23,13 @@ Release update - 4 December 2026: Google app observed In production. Gmail recon
 
 ## Limits
 Gmail attachment size requires large purchases to use private expiring download links; smaller purchases include actual working-file attachments. Screenshot validation is not bank confirmation. Email acceptance and received test inbox were verified; continuous delivery cannot be guaranteed against provider outages or revoked authorization. MIK exposes waiting/failed delivery status and retry.
+
+## Follow-up checks - 4 December 2026
+- Live public checkout rendered PayPal and Debit or Credit Card buttons for USD28.50. No charge was approved or captured. The check was labelled as test-only afterwards.
+- All 106 published digital entries report private masters ready; their referenced storage objects have zero missing files.
+- All 27 email jobs were sent at this checkpoint, with none waiting or failed.
+- Sale recording was exercised inside a rolled-back transaction: two calls returned the same sale ID, allocated product totals matched the order total, and the channel was PayPal. No test sale remains in reports.
+- Receipt parser: eight tests passed, including fees, date, recipient, reference and failed-status safeguards.
+- Customer delivery and merchant notification now retry independently. Two repeated deliveries of an already-delivered test order kept the existing customer email and created exactly one deterministic merchant notification.
+- Shared Vercel ignore rules had removed admin and API manifests. Corrected; storefront, admin and API production deployments all reached READY at commit bc1de9e.
+- Visual refinements checked on desktop and at 390px: wider two-column bag, one mobile scroll surface, compact mobile navigation, product preview controls and country dialog. Existing product media retained.
