@@ -45,7 +45,7 @@ Deno.serve(async request => {
             to:[launch.data.email],replyTo:"viaeph@gmail.com",
             subject:"You’re on the list / Your VIAE "+percent+"% code",
             title:"Your "+percent+"% launch perk.",
-            text:["Thanks for joining VIAE.","We’re getting ready to launch—and you’ll be among the first to know.","Enjoy "+percent+"% off your first order.","YOUR CODE\n"+code,"Save it for when the shop opens. One use only. Excludes shipping and cannot be combined with other discounts.","Follow our latest updates on Facebook:\nhttps://www.facebook.com/viae.ph/","See you soon,\nVIAE","You received this email because you signed up for VIAE launch updates. To unsubscribe, reply to this email."].join("\n\n")
+            text:["Thanks for joining VIAE.","We’re getting ready to launch — and you’ll be among the first to know.","Enjoy "+percent+"% off your first order.","YOUR CODE\n"+code,"Save it for when the shop opens. One use per code. Cannot be combined with other discounts.","Follow our latest updates on Facebook:\nhttps://www.facebook.com/viae.ph/","See you soon,\nVIAE","You received this email because you signed up for VIAE launch updates. To unsubscribe, reply to this email."].join("\n\n")
           });
           const saved=await admin.from("viae_form_submissions").update({launch_email_sent_at:new Date().toISOString(),launch_email_id:sent.id,launch_email_error:null}).eq("id",id);if(saved.error)throw saved.error;
         }catch(error){
