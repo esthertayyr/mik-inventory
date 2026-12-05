@@ -25,6 +25,37 @@ Deno.serve(async request => {
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     if (!url || !serviceKey) return json({ error: "Email service is not configured" }, 503);
     const admin = createClient(url, serviceKey);
+
+
+    // Launch signups also receive their personal code. Claim separately from the owner notification.
+    const launch = await admin.from("viae_form_submissions").select("id,email,details,launch_email_sent_at,launch_email_attempts,launch_signup_verified").eq("id",id).eq("business_id","3fe4c82d-a659-406b-b290-32d8a49f2bdf").maybeSingle();
+    if(launch.error) throw launch.error;
+    if(launch.data?.launch_signup_verified && launch.data?.details?.source==="launch_signup" && !launch.data.launch_email_sent_at){
+      const stale=new Date(Date.now()-10*60*1000).toISOString();
+      const claim=await admin.from("viae_form_submissions").update({launch_email_claimed_at:new Date().toISOString(),launch_email_attempts:launch.data.launch_email_attempts+1}).eq("id",id).is("launch_email_sent_at",null).lt("launch_email_attempts",5).or("launch_email_claimed_at.is.null,launch_email_claimed_at.lt."+stale).select("id").maybeSingle();
+      if(claim.error) throw claim.error;
+      if(claim.data){
+        try{
+          const code=String(launch.data.details.promo_code||"");
+          if(!/^LAUNCH-[A-Z0-9]{12}$/.test(code))throw new Error("Launch code is missing.");
+          const promo=await admin.from("viae_promo_codes").select("discount_value").eq("code",code).eq("active",true).single();
+          if(promo.error)throw promo.error;
+          const percent=Number(promo.data.discount_value);
+          const sent=await sendViaeGmail(admin,{
+            to:[launch.data.email],replyTo:"viaeph@gmail.com",
+            subject:"You’re on the list / Your VIAE "+percent+"% code",
+            title:"Your "+percent+"% launch perk.",
+            text:["Thanks for joining VIAE.","We’re getting ready to launch—and you’ll be among the first to know.","Enjoy "+percent+"% off your first order.","YOUR CODE\n"+code,"Save it for when the shop opens. One use only. Excludes shipping and cannot be combined with other discounts.","Follow our latest updates on Facebook:\nhttps://www.facebook.com/viae.ph/","See you soon,\nVIAE","You received this email because you signed up for VIAE launch updates. To unsubscribe, reply to this email."].join("\n\n")
+          });
+          const saved=await admin.from("viae_form_submissions").update({launch_email_sent_at:new Date().toISOString(),launch_email_id:sent.id,launch_email_error:null}).eq("id",id);if(saved.error)throw saved.error;
+        }catch(error){
+          await admin.from("viae_form_submissions").update({launch_email_claimed_at:null,launch_email_error:String(error instanceof Error?error.message:error).slice(0,500)}).eq("id",id);
+          throw error;
+        }
+      }
+    }
+
+
     const { data: claim, error: claimError } = await admin
       .from("viae_form_submissions")
       .update({ email_notification_claimed_at: new Date().toISOString() })
