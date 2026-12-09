@@ -2482,7 +2482,9 @@ function QuickStart({ businessId, locationId, sales, onOpen, permissions, visibl
     },
     {
       title: isViae?"Catalogue & website":"Stock & products", help: isViae?"Manage designs and customer enquiries.":"Check stock, products and prices.", ...SECTION.stock, actions: isViae?[
-        {title:'Catalogue',help:'Digital files, printed prices and custom orders',icon:'pricetags',screen:'sourcing'},
+        {title:'Website catalogue',help:'Customer designs, digital files and printed options',icon:'pricetags',screen:'sourcing'},
+        {title:'Price list',help:'View and print physical product selling prices',icon:'receipt',screen:'price_list'},
+        {title:'Products & prices',help:'Add physical products, photos and selling prices',icon:'cube',screen:'products'},
         {title:'Social Media Library',help:'Store promotion images in folders and save post prompts',icon:'images',screen:'viae_social_library'},
         ...(!permissions?[{title:'Website',help:'Offers and published content',icon:'globe' as Icon,screen:'website' as Screen},{title:'Website enquiries',help:'Customer requests from the storefront',icon:'mail' as Icon,screen:'website_inquiries' as Screen},{title:'Customers & licences',help:'Accounts, promo codes and licences',icon:'people' as Icon,screen:'viae_commerce' as Screen},{title:'Tax tracker',help:'Quarterly sales and filings',icon:'calculator' as Icon,screen:'viae_tax' as Screen}]:[]),
         {title:'Tasks',help:'Assign and follow up on work',icon:'checkbox',screen:'viae_tasks'},
