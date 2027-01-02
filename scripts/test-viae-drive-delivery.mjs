@@ -158,6 +158,10 @@ const open = async token => { const r = await get(token); return { status: r.sta
 let passed = 0; const test = async (name, fn) => { try { await fn(); passed++; console.log('PASS', name); } catch (e) { console.log('FAIL', name, '\n', e.stack); process.exitCode = 1; } };
 
 let first;
+await test('live quote endpoint remains a dry run with no saved order', async () => {
+  const id=crypto.randomUUID();const r=await checkout({action:'quote',id,buyerKey,name:'Quote test',email:'buyer@outlook.com',emailConfirmed:true,termsAccepted:true,market:'PH',items:[{code:'C001',format:'digital',quantity:1}]});
+  assert.equal(r.status,200,r.error);assert.equal(r.status==='quote',false);assert.ok(r.amount>0);assert.equal((await db.query('select count(*)::int as n from viae_web_orders where id=$1',[id])).rows[0].n,0);
+});
 await test('one file: nothing is sent before PayPal confirms; then one link, receipt and terms', async () => {
   const o = await prepare(['C001']); first = o.id;
   const pp = await checkout({ action: 'create', orderId: o.id, buyerKey });
