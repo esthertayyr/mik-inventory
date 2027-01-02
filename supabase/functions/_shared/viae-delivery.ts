@@ -2,7 +2,8 @@ import { driveFileProblem, driveProblemText, driveToken, uniqueFiles, VIAE_BUSIN
 import { resolveCatalogueBundle } from './viae-bundle-files.ts';
 
 export const LINK_DAYS = 7;
-export const LINK_DOWNLOADS = 5;
+// One use, so a shared link stops working once the file is downloaded. Staff can press Resend files in MIK.
+export const LINK_DOWNLOADS = 1;
 export const BUCKET = 'viae-catalogue-files';
 const DOWNLOAD_PAGE = 'https://viaeph.com/download';
 const hex = (buffer: ArrayBuffer) => Array.from(new Uint8Array(buffer)).map(x => x.toString(16).padStart(2, '0')).join('');

@@ -14,14 +14,14 @@ const db = new PGlite();
 // Column names come from the function code. The live claim function is not in the repo, so this one is a stand-in.
 await db.exec(`
 create role anon; create role authenticated; create role service_role;
-create table viae_design_catalogue(id uuid primary key default gen_random_uuid(), business_id uuid, catalogue_code text, title text, display_title text, category text, source_metadata jsonb, source_present boolean, internal_only boolean, website_status text, digital_enabled boolean, printed_enabled boolean, digital_price_php numeric, printed_price_php numeric, digital_price_usd_override numeric);
+create table viae_design_catalogue(id uuid primary key default gen_random_uuid(), business_id uuid, catalogue_code text, title text, display_title text, category text, source_metadata jsonb, source_present boolean, internal_only boolean, website_status text, digital_enabled boolean, printed_enabled boolean, digital_price_php numeric, printed_price_php numeric, digital_price_usd_override numeric, design_count int, preview_url text, catalogue_origin text, delivery_asset_metadata jsonb, media_assets jsonb, updated_at timestamptz, unique(business_id, catalogue_code));
 create table viae_drive_connections(business_id uuid primary key, google_email text, drive_folder_id text, encrypted_refresh_token text, connected_at timestamptz);
 create table viae_gmail_connections(business_id uuid primary key, google_email text, encrypted_refresh_token text, last_error text, last_sent_at timestamptz);
 create table viae_drive_files(business_id uuid, relative_path text, drive_file_id text, file_name text, mime_type text, size_bytes bigint, source_last_modified bigint, updated_at timestamptz default now(), primary key(business_id, relative_path));
 create table viae_customer_downloads(id uuid primary key default gen_random_uuid(), business_id uuid, web_order_id uuid, token_hash text unique, relative_path text not null, file_name text, test_mode boolean, payment_verified boolean, expires_at timestamptz, download_limit int, used int not null default 0, revoked_at timestamptz);
-create table viae_web_orders(id uuid primary key, business_id uuid, buyer_key_hash text, name text, email text, phone text, market text, currency text, amount numeric, php_per_usd numeric, items jsonb, method text, test_mode boolean, status text, checkout_consent jsonb, promo_id uuid, promo_code text, promo_discount numeric, subtotal numeric, quantity_discount numeric, promo_expires_at timestamptz, paypal_order_id text, capture_id text, bank_confirmed boolean, bank_confirmed_at timestamptz, payment_accepted_at timestamptz, evidence_source text, delivery jsonb, email_id text, email_error text, proof_submission_id uuid, receipt_review jsonb, receipt_reference text, created_at timestamptz default now());
+create table viae_web_orders(id uuid primary key, business_id uuid, buyer_key_hash text, name text, email text, phone text, market text, currency text, amount numeric, php_per_usd numeric, items jsonb, method text, test_mode boolean, status text, checkout_consent jsonb, promo_id uuid, promo_code text, promo_discount numeric, subtotal numeric, quantity_discount numeric, promo_expires_at timestamptz, paypal_order_id text, capture_id text, bank_confirmed boolean, bank_confirmed_at timestamptz, payment_accepted_at timestamptz, evidence_source text, delivery jsonb, email_id text, email_error text, proof_submission_id uuid, receipt_review jsonb, receipt_reference text unique, created_at timestamptz default now());
 create table viae_email_jobs(id uuid primary key default gen_random_uuid(), business_id uuid, kind text, reference_id uuid, status text not null default 'pending', attempts int not null default 0, last_error text, locked_until timestamptz, next_attempt_at timestamptz default now(), updated_at timestamptz default now(), unique(kind, reference_id));
-create table viae_form_submissions(id uuid primary key, business_id uuid, form_type text, name text, email text, phone text, subject text, message text, details jsonb, created_at timestamptz default now());
+create table viae_form_submissions(id uuid primary key, business_id uuid, form_type text, name text, email text, phone text, subject text, message text, details jsonb, email_notification_claimed_at timestamptz, email_notification_parts jsonb, launch_email_sent_at timestamptz, launch_email_attempts int, launch_signup_verified boolean, created_at timestamptz default now());
 create table viae_commerce_settings(business_id uuid primary key, international_pricing jsonb);
 create table viae_sandbox_sessions(token_hash text, expires_at timestamptz);
 create table viae_sandbox_orders(id uuid primary key, paypal_order_id text, currency text, amount numeric, items jsonb, status text, capture_id text, paid_at timestamptz, delivery jsonb, email_id text, email_error text, created_at timestamptz default now());
@@ -67,6 +67,7 @@ class Query {
     if (this.one) return rows.length === 1 ? { data: rows[0], error: null } : rows.length || this.one === 1 ? { data: null, error: { message: 'Expected one row' } } : { data: null, error: null };
     return { data: rows, error: null };
   }
+  is(c, v) { assert.equal(v, null); this.w.push(`t.${c} is null`); return this; }
   then(a, b) { return this.run().then(a, b); }
 }
 Query.types = {};
@@ -78,6 +79,7 @@ const constants = { viae_google_drive_encryption_key: keyText, viae_email_worker
 globalThis.__createClient = (_u, _k, o) => ({
   from: t => new Query(t),
   async rpc(name, a = {}) {
+    if (name === 'viae_usd_price') return { data: a.p_override ?? Math.ceil(Number(a.p_php) / 58), error: null }; // stand-in: the live price function is not in the repo
     if (name in constants) return { data: constants[name], error: null };
     if (name === 'has_shop_permission') return { data: ['Bearer owner-token', 'Bearer sales-token'].includes(o?.global?.headers?.Authorization), error: null };
     const keys = Object.keys(a), vals = keys.map(k => a[k] !== null && typeof a[k] === 'object' ? JSON.stringify(a[k]) : a[k]);
@@ -91,6 +93,7 @@ globalThis.__createClient = (_u, _k, o) => ({
 // --- Google Drive, Gmail, PayPal and website stand-ins ---
 const drive = new Map(); // id -> { body, size, trashed }
 const mails = [], handlers = {}; let driveDown = false, gmailDown = 0, paid = {}, seq = 0, sharingCalls = 0;
+const receiptCalls = []; let receiptReview = { accepted: false, issues: ['unreadable'] };
 globalThis.fetch = async (input, init = {}) => {
   const url = String(input), J = (v, s = 200) => Response.json(v, { status: s });
   if (url.startsWith(`${URL_}/functions/v1/`)) { const name = new URL(url).pathname.split('/').pop(); return name in handlers ? handlers[name](new Request(url, init)) : J({ sent: true }); }
@@ -114,12 +117,13 @@ globalThis.fetch = async (input, init = {}) => {
     if (url.endsWith('/capture') && o.approved) { o.status = 'COMPLETED'; o.purchase_units[0].payments = { captures: [{ id: 'CAP' + id, status: 'COMPLETED', amount: o.purchase_units[0].amount }] }; }
     return J(o);
   }
+  if (url === 'https://viaeph.com/api/receipt-check') { receiptCalls.push(JSON.parse(init.body)); return J(receiptReview); }
   if (url.startsWith('https://viaeph.com/viae-studio/')) return new Response('TERMS ' + url.split('/').pop());
   throw new Error('Unexpected request: ' + url);
 };
 globalThis.Deno = { env: { get: k => ({ SUPABASE_URL: URL_, SUPABASE_SERVICE_ROLE_KEY: 'service', SUPABASE_ANON_KEY: 'anon', GOOGLE_CLIENT_ID: 'g', GOOGLE_CLIENT_SECRET: 's' })[k] }, serve: h => { globalThis.__handler = h; } };
 registerHooks({ resolve: (s, c, next) => s.startsWith('jsr:') ? { url: 'data:text/javascript,', shortCircuit: true } : s.startsWith('npm:') ? { url: 'data:text/javascript,export const createClient=globalThis.__createClient;', shortCircuit: true } : next(s, c) });
-for (const name of ['viae-web-checkout', 'viae-sandbox-checkout', 'viae-customer-download', 'viae-drive-connector', 'viae-drive-download', 'viae-email-worker', 'viae-paypal-webhook']) { await import(`../supabase/functions/${name}/index.ts`); handlers[name] = globalThis.__handler; }
+for (const name of ['viae-web-checkout', 'viae-sandbox-checkout', 'viae-customer-download', 'viae-drive-connector', 'viae-drive-download', 'viae-email-worker', 'viae-paypal-webhook', 'notify-viae-enquiry']) { await import(`../supabase/functions/${name}/index.ts`); handlers[name] = globalThis.__handler; }
 console.error = () => {};
 
 // --- fixtures ---
@@ -141,7 +145,7 @@ await add('G007', 'Generator', [], { purchase_fulfilment: 'member_licence_activa
 const call = async (name, body, headers = {}) => { const r = await handlers[name](new Request(`${URL_}/functions/v1/${name}`, { method: 'POST', headers, body: JSON.stringify(body) })); return { ...(await r.json()), status: r.status }; };
 const checkout = (body, headers) => call('viae-web-checkout', body, headers);
 const buyerKey = 'a'.repeat(64);
-const prepare = async (codes, method = 'PayPal') => { const id = crypto.randomUUID(); const r = await checkout({ action: 'prepare', id, buyerKey, name: 'Test Buyer', email: 'buyer@outlook.com', emailConfirmed: true, termsAccepted: true, market: 'PH', paymentMethod: method, items: codes.map(code => ({ code, format: 'digital', quantity: 1, driveUrl: 'https://drive.google.com/evil', files: [{ drive_file_id: 'evil' }] })) }); assert.equal(r.status, 200, r.error); return { id, ...r }; };
+const prepare = async (codes, method = 'PayPal', market = 'PH') => { const id = crypto.randomUUID(); const r = await checkout({ action: 'prepare', id, buyerKey, name: 'Test Buyer', email: 'buyer@outlook.com', emailConfirmed: true, termsAccepted: true, market, paymentMethod: method, items: codes.map(code => ({ code, format: 'digital', quantity: 1, driveUrl: 'https://drive.google.com/evil', files: [{ drive_file_id: 'evil' }] })) }); assert.equal(r.status, 200, r.error); return { id, ...r }; };
 const pay = async id => { const o = await checkout({ action: 'create', orderId: id, buyerKey }); paid[o.id].approved = true; const r = await checkout({ action: 'capture', orderId: id, buyerKey }); assert.equal(r.paid, true, r.error); return r; };
 const work = () => call('viae-email-worker', {}, { 'x-viae-worker': 'worker' });
 const due = () => db.query(`update viae_email_jobs set next_attempt_at = now(), locked_until = null`);
@@ -197,10 +201,11 @@ await test('interrupted delivery: links are reused, not duplicated', async () =>
   await checkout(d, w); await db.query(`update viae_web_orders set delivery = null where id = '${o.id}'`); await checkout(d, w);
   assert.equal(must(await admin.from('viae_customer_downloads').select('*').eq('web_order_id', o.id)).length, 3); await work();
 });
-await test('link limits: preview is free, 5 downloads, expiry, bad tokens', async () => {
+await test('link limits: preview is free, one download only even when pressed twice at once, expiry, bad tokens', async () => {
   const o = await prepare(['C001']); await pay(o.id); await work(); const [t] = links(mails.at(-1));
-  for (let i = 0; i < 8; i++) { const r = await get(t, '&info=1'); assert.equal(r.status, 200); assert.equal((await r.json()).limit, 5); }
-  for (let i = 0; i < 5; i++) assert.equal((await open(t)).status, 200);
+  for (let i = 0; i < 8; i++) { const r = await get(t, '&info=1'); assert.equal(r.status, 200); assert.equal((await r.json()).limit, 1); }
+  assert.match(body(mails.at(-1))[0].text, /Each link works once, within 7 days/);
+  assert.deepEqual((await Promise.all([open(t), open(t), open(t)])).map(r => r.status).sort(), [200, 403, 403]);
   assert.equal((await open(t)).status, 403);
   const page = await get(t, '', { accept: 'text/html' }); assert.equal(page.status, 303); assert.equal(page.headers.get('location'), 'https://viaeph.com/download#ended');
   assert.equal((await open('f'.repeat(64))).status, 403); assert.equal((await open('nope')).status, 403);
@@ -244,6 +249,65 @@ await test('Maya review flow: no files until staff confirm', async () => {
   const o = await prepare(['C001'], 'Maya'); const confirm = () => checkout({ action: 'confirm_maya', orderId: o.id }, { authorization: 'Bearer sales-token' });
   assert.equal((await confirm()).status, 409); await db.query(`update viae_web_orders set status = 'proof_review' where id = '${o.id}'`);
   const n = mails.length; await work(); assert.equal(mails.length, n); assert.equal((await confirm()).status, 200); await work(); assert.equal(links(mails.at(-1)).length, 1); assert.equal(mails.length, n + 1);
+});
+// Uploads a receipt the way the website does, then asks checkout to review it.
+const sendReceipt = async (o, { orderId = o.id, ...extra } = {}) => {
+  const submission = crypto.randomUUID(), path = `${B}/${submission}/${crypto.randomUUID()}.png`; bucket.set(path, 'image');
+  must(await admin.from('viae_form_submissions').insert({ id: submission, business_id: B, email: 'buyer@outlook.com', details: { source: 'paypal_payment_proof', orderRequestId: orderId, attachments: [{ storage_path: path }] } }));
+  return checkout({ action: 'proof', orderId: o.id, buyerKey, submissionId: submission, ...extra });
+};
+const staffConfirm = (o, token = 'sales-token', action = 'confirm_payment') => checkout({ action, orderId: o.id }, { authorization: `Bearer ${token}` });
+await test('PayPal QR receipt, PHP and USD: no files until staff confirm, then one email and one sale', async () => {
+  for (const [market, currency] of [['PH', 'PHP'], ['INT', 'USD']]) {
+    receiptReview = { accepted: true, reference: 'REF-' + market }; // a good receipt still waits while automatic acceptance is off
+    const o = await prepare(['C001'], 'PayPal', market), n = mails.length;
+    assert.equal((await staffConfirm(o)).status, 409); // no receipt yet
+    const sent = await sendReceipt(o); assert.equal(sent.status, 200, sent.error); assert.equal(sent.status && sent.paid, false); assert.equal((await order(o.id)).status, 'proof_review');
+    const call = receiptCalls.at(-1); assert.equal(call.method, 'PayPal'); assert.equal(call.currency, currency); assert.equal(Number(call.amount), Number((await order(o.id)).amount));
+    await work(); assert.equal(mails.length, n);
+    assert.equal((await staffConfirm(o, 'stranger-token')).status, 403); assert.equal((await staffConfirm(o)).status, 200); assert.equal((await staffConfirm(o)).status, 200);
+    await work(); assert.equal(mails.length, n + 1); assert.equal((await open(links(mails.at(-1))[0])).status, 200);
+    assert.equal((await order(o.id)).evidence_source, 'paypal_manual_confirmation');
+    assert.equal((await db.query(`select count(*)::int n from sales where order_id = '${o.id}'`)).rows[0].n, 1);
+    assert.equal((await sendReceipt(o)).status, 409); // already accepted
+  }
+});
+await test('PayPal and Maya automatic acceptance are separate switches; failed checks and reused receipts release nothing', async () => {
+  const n = mails.length; receiptReview = { accepted: true, reference: 'REF-AUTO' };
+  config.maya_auto_accept = true; const a = await prepare(['C001']); await sendReceipt(a); assert.equal((await order(a.id)).status, 'proof_review');
+  const reused = await prepare(['C001']); assert.equal((await sendReceipt(reused)).status, 409); assert.equal((await order(reused.id)).payment_accepted_at, null);
+  config.maya_auto_accept = false; config.paypal_auto_accept = true;
+  receiptReview = { accepted: true, reference: 'REF-MAYA' }; const maya = await prepare(['C001'], 'Maya'); await sendReceipt(maya); assert.equal((await order(maya.id)).status, 'proof_review'); assert.equal(receiptCalls.at(-1).method, 'Maya');
+  receiptReview = { accepted: false, issues: ['amount_mismatch'] }; const bad = await prepare(['C001']); await sendReceipt(bad); assert.equal((await order(bad.id)).status, 'proof_review');
+  await work(); assert.equal(mails.length, n);
+  receiptReview = { accepted: true, reference: 'REF-GOOD' }; const good = await prepare(['C001']); await sendReceipt(good); assert.equal((await order(good.id)).status, 'receipt_accepted'); await work(); assert.equal(mails.length, n + 1);
+  delete config.paypal_auto_accept; delete config.maya_auto_accept;
+});
+await test('receipts for another order, another buyer or a quote order are refused', async () => {
+  const o = await prepare(['C001']), other = await prepare(['C001']);
+  assert.equal((await sendReceipt(o, { orderId: other.id })).status, 400); assert.equal((await sendReceipt(o, { buyerKey: 'f'.repeat(64) })).status, 403);
+  assert.equal((await sendReceipt(await prepare(['G007']))).status, 409); assert.equal((await order(o.id)).status, 'awaiting_payment');
+});
+await test('display items: publishing stops if a file is missing, then all 17 publish and deliver from Drive', async () => {
+  const sql = readFileSync(new URL('./release/publish-viae-display-set.sql', import.meta.url), 'utf8'), list = JSON.parse(sql.split('$items$')[1]);
+  const before = JSON.stringify((await db.query(`select * from viae_design_catalogue order by catalogue_code`)).rows);
+  const sync = async i => { const name = i.file.split('/').pop(), id = 'drive-' + i.code; drive.set(id, { body: 'contents of ' + i.code, size: i.bytes }); must(await admin.from('viae_drive_files').upsert({ business_id: B, relative_path: `${i.code}/parts/1-${name}`, drive_file_id: id, file_name: name, size_bytes: i.bytes })); };
+  for (const i of list.slice(0, 16)) await sync(i);
+  await assert.rejects(db.exec(sql), /DS017/); assert.equal((await db.query(`select count(*)::int n from viae_design_catalogue where category = 'Display Set'`)).rows[0].n, 0);
+  await sync(list[16]); await db.exec(sql); await db.exec(sql); // safe to rerun
+  const rows = (await db.query(`select * from viae_design_catalogue where category = 'Display Set' order by catalogue_code`)).rows;
+  assert.equal(rows.length, 17); assert.equal(rows.reduce((sum, row) => sum + Number(row.digital_price_php), 0), 6350);
+  assert.equal(JSON.stringify((await db.query(`select * from viae_design_catalogue where category <> 'Display Set' order by catalogue_code`)).rows), before);
+  const o = await prepare(['DS001', 'DS017']); assert.equal(o.manual, false); receiptReview = { accepted: false }; await sendReceipt(o); await staffConfirm(o); await work();
+  const got = []; for (const t of links(mails.at(-1))) got.push(await open(t)); assert.deepEqual(got.map(g => g.text).sort(), ['contents of DS001', 'contents of DS017']); assert.match(got[0].name, /filename="DS001 - Folding Case\.3mf"/);
+  const audit = await call('viae-drive-connector', { action: 'audit' }, { authorization: 'Bearer owner-token' }); assert.deepEqual((audit.issues || []).filter(x => x.code.startsWith('DS')), [], JSON.stringify(audit).slice(0, 300)); assert.ok(audit.files >= 17);
+});
+await test('payment proof emails name the right payment method', async () => {
+  must(await admin.from('viae_form_submissions').select('*').limit(1));
+  for (const [source, subject] of [['paypal_payment_proof', 'PayPal payment proof'], ['maya_payment_proof', 'Maya payment proof'], ['contact', 'New enquiry']]) {
+    const id = crypto.randomUUID(), n = mails.length; must(await admin.from('viae_form_submissions').insert({ id, business_id: B, name: 'Test Buyer', email: 'buyer@outlook.com', message: 'Hello', details: { source } }));
+    const r = await call('notify-viae-enquiry', { submissionId: id }); assert.equal(r.sent, true, r.error); assert.equal(mails.length, n + 1); assert.ok(mails.at(-1).includes(subject) || mails.at(-1).includes(Buffer.from('[VIAE] ' + subject).toString('base64').slice(0, 20)), mails.at(-1).slice(0, 300));
+  }
 });
 await test('historical order: old link still reads its stored copy; resend uses Drive only on a checksum match', async () => {
   bucket.set('C900/old.3mf', 'stored original'); bucket.set('OLDC001/parts/1.3mf', 'stored C001');

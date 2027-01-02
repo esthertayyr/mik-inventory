@@ -10,7 +10,7 @@ Status: built and tested locally on 2 January 2027. Nothing is pushed, deployed 
 1. MIK finds a product's files by catalogue record ID, then uses each file's Drive ID. Names are only labels.
 2. After PayPal capture, an accepted Maya receipt or a staff Maya confirmation, the existing email job creates one private link per purchased file.
 3. The customer opens `viaeph.com/download#…` and presses Download. Our server reads the file from Drive and sends it.
-4. Links last 7 days and allow 5 downloads per file. Design files are no longer attached. The receipt, terms and Facebook footer stay.
+4. Links last 7 days and allow one download per file (owner decision, later on 2 January). Design files are no longer attached. The receipt, terms and Facebook footer stay.
 
 **Customer access:** customers never receive a Google link, so Drive sharing stays closed. They need no Google account and any email address works. Sharing files with each buyer was rejected because it can require a Google sign-in and leaves permissions to clean up. The trade-off is that downloads count towards Supabase data transfer and must finish within the function time limit.
 
@@ -59,6 +59,8 @@ MIK type check and the website production build passed. Both screens and the dow
 - The live `claim_viae_customer_download` function. Its SQL is not in the repo, so the test uses a stand-in based on how the code calls it.
 
 ## Before release, in this order
+
+**Replaced** by `COLLABORATION/RELEASE-STEPS.md` on the website branch, which adds PayPal receipts and the Display Set.
 
 1. Confirm the live table `viae_customer_downloads` and the claim function match the test's assumptions: it returns one row when allowed and none when not, and it enforces `download_limit`.
 2. Deploy the website `/download` page. Emails depend on it.

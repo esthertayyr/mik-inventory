@@ -102,14 +102,15 @@ Deno.serve(async request => {
       const bytes=new Uint8Array(await file.data.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
       const extension=path.split('.').pop();batches[batches.length-1].push({filename:image.name||'Customer-image.'+extension,content:btoa(binary),contentType:extension==='jpg'?'image/jpeg':'image/'+extension});batchBytes+=file.data.size;
     }
-    const proof=details.source==='maya_payment_proof';
+    const proofMethod=details.source==='maya_payment_proof'?'Maya':details.source==='paypal_payment_proof'?'PayPal':'';
+    const proof=Boolean(proofMethod);
     const manifest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(attachmentList.map(i=>i.storage_path)))))).map(x=>x.toString(16).padStart(2,'0')).join('');
     const sentParts={...(enquiry.email_notification_parts||{})};
     for(let index=0;index<batches.length;index++){
       const part=manifest+'-'+index;if(sentParts[part])continue;
       const title=proof?'Payment proof received':'New website enquiry';
       const suffix=batches.length>1?' / Images '+(index+1)+' of '+batches.length:'';
-      const result=await sendViaeGmail(admin,{to:['viaeph@gmail.com'],replyTo:enquiry.email,title,subject:'[VIAE] '+(proof?'Maya payment proof':'New enquiry')+' from '+String(enquiry.name).slice(0,100)+suffix,text:lines+'\n\n'+(attachmentList.length?'Uploaded images are attached to this email.':'')+(proof?'\nReceipt screenshots are payment evidence; see MIK for payment confirmation status.':''),attachments:batches[index],action:{label:'Open MIK',url:'https://mik-inventory.vercel.app/'}});
+      const result=await sendViaeGmail(admin,{to:['viaeph@gmail.com'],replyTo:enquiry.email,title,subject:'[VIAE] '+(proof?proofMethod+' payment proof':'New enquiry')+' from '+String(enquiry.name).slice(0,100)+suffix,text:lines+'\n\n'+(attachmentList.length?'Uploaded images are attached to this email.':'')+(proof?'\nReceipt screenshots are payment evidence; see MIK for payment confirmation status.':''),attachments:batches[index],action:{label:'Open MIK',url:'https://mik-inventory.vercel.app/'}});
       sentParts[part]=result.id;
       const saved=await admin.from('viae_form_submissions').update({email_notification_parts:sentParts}).eq('id',id);if(saved.error)throw saved.error;
     }

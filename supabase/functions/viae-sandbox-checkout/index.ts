@@ -4,7 +4,7 @@ import {createClient} from "npm:@supabase/supabase-js@2.49.4";
 import {sendViaeGmail} from '../_shared/viae-email.ts';
 import {resolveCatalogueBundle} from '../_shared/viae-bundle-files.ts';
 import {withDriveIds} from '../_shared/viae-drive.ts';
-import {createDelivery,LINK_DAYS,LINK_DOWNLOADS} from '../_shared/viae-delivery.ts';
+import {createDelivery,LINK_DAYS} from '../_shared/viae-delivery.ts';
 const BUSINESS="3fe4c82d-a659-406b-b290-32d8a49f2bdf";
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"content-type, authorization, apikey, x-client-info, x-viae-test-key","Access-Control-Allow-Methods":"POST, OPTIONS"};
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json","Cache-Control":"no-store"}});
@@ -86,7 +86,7 @@ Deno.serve(async req=>{
     if(!termsResponse.ok)throw new Error("Purchase terms could not be loaded");
     const terms=await termsResponse.text();
     const attachments:any[]=[{filename:"VIAE-Purchase-Terms-v1.1.md",content:btoa(String.fromCharCode(...new TextEncoder().encode(terms)))}];
-    const result=await sendViaeGmail(admin,{to:["viaeph@gmail.com"],subject:"[TEST ONLY] VIAE paid order "+order.id.slice(0,8),text:["SANDBOX TEST - no real payment and excluded from real sales.",...order.items.map((i:any)=>i.code+" - "+i.title),order.currency+" "+order.amount,"Payment capture: "+order.capture_id,"Your working files. Links work for "+LINK_DAYS+" days and "+LINK_DOWNLOADS+" downloads per file:",...order.delivery.map((f:any)=>f.name+"\n"+f.url),"Purchase terms are attached."].join("\n\n"),attachments});
+    const result=await sendViaeGmail(admin,{to:["viaeph@gmail.com"],subject:"[TEST ONLY] VIAE paid order "+order.id.slice(0,8),text:["SANDBOX TEST - no real payment and excluded from real sales.",...order.items.map((i:any)=>i.code+" - "+i.title),order.currency+" "+order.amount,"Payment capture: "+order.capture_id,"Your working files. Each link works once, within "+LINK_DAYS+" days:",...order.delivery.map((f:any)=>f.name+"\n"+f.url),"Purchase terms are attached."].join("\n\n"),attachments});
     const u=await admin.from("viae_sandbox_orders").update({email_id:result.id,email_error:null,status:"email_submitted"}).eq("id",order.id).select().single();check(u.error);order=u.data;emailError="";
    }
    if(emailError){const u=await admin.from("viae_sandbox_orders").update({email_error:emailError}).eq("id",order.id);check(u.error);order.email_error=emailError;}
