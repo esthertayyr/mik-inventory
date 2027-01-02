@@ -4,7 +4,9 @@ import { supabase } from './supabase';
 
 type DriveFile = { relative_path: string; drive_file_id: string; file_name: string; mime_type: string; size_bytes: number; source_last_modified: number | string | null; updated_at: string };
 type FolderHandle = FileSystemDirectoryHandle & { queryPermission(options: { mode: 'read' }): Promise<PermissionState>; requestPermission(options: { mode: 'read' }): Promise<PermissionState> };
-type Download = { label: string; file: string };
+type Download = { label: string; file: string; drive_file_id?: string };
+export type WorkingFileLink = { id: string | null; name: string; productId: string; productCode: string; productTitle: string; registered: boolean; url: string | null; problem: string | null };
+export type DriveAudit = { products: number; files: number; issues: Array<{ code: string; title: string; issue: string }> };
 type Entry = { serial: string; name?: string; zip?: string; generator?: string; downloads?: Download[] };
 type Asset = { sourceDirectories: string[]; driveDirectories: string[]; filename: string; driveName: string; key: string };
 const BUSINESS = '3fe4c82d-a659-406b-b290-32d8a49f2bdf';
@@ -28,7 +30,6 @@ export function useViaeGoogleDrive(canEdit: boolean, showMessage: (message: stri
   const [files, setFiles] = useState<DriveFile[]>([]), [busy, setBusy] = useState(false), [progress, setProgress] = useState('');
   const [folder, setFolder] = useState<FolderHandle>();
   const picker = Platform.OS === 'web' ? (window as Window & { showDirectoryPicker?: () => Promise<FolderHandle> }).showDirectoryPicker : undefined;
-  const fileMap = new Map(files.map(file => [file.relative_path, file]));
 
   const call = useCallback(async (action: string, extra: Record<string, unknown> = {}) => {
     const { data, error } = await supabase.functions.invoke('viae-drive-connector', { body: { action, ...extra } });
@@ -101,6 +102,8 @@ export function useViaeGoogleDrive(canEdit: boolean, showMessage: (message: stri
       const currentFiles = (currentStatus.files || []) as DriveFile[];
       setFiles(currentFiles);
       const currentFileMap = new Map(currentFiles.map(file => [file.relative_path, file]));
+      const currentFileIds = new Map(currentFiles.map(file => [file.drive_file_id, file]));
+      const catalogueCopies = new Set<string>();
       const { accessToken, folderId } = await call('access');
       const dirCache = new Map<string, string>([['', folderId]]);
       const summary = { added: 0, updated: 0, unchanged: 0 };
@@ -125,18 +128,21 @@ export function useViaeGoogleDrive(canEdit: boolean, showMessage: (message: stri
       };
       for (let i = 0; i < queue.length; i++) {
         const item = queue[i], label = `${item.entry.serial} · ${item.download.label}`;
+        // Full Sets list the same component files again. Each file is checked and stored once.
+        if (catalogueCopies.has(item.download.file)) continue;
+        catalogueCopies.add(item.download.file);
         setProgress(`Checking ${i + 1} of ${queue.length} · ${label}`);
         let directory: FileSystemDirectoryHandle = folder;
         for (const part of item.fileAsset.sourceDirectories) directory = await directory.getDirectoryHandle(part);
         const local = await (await directory.getFileHandle(item.fileAsset.filename)).getFile();
-        const mappedFile = currentFileMap.get(item.fileAsset.key);
+        const mappedFile = (item.download.drive_file_id ? currentFileIds.get(item.download.drive_file_id) : undefined) ?? currentFileMap.get(item.download.file) ?? currentFileMap.get(item.fileAsset.key);
         const recordedModified = mappedFile?.source_last_modified == null ? null : Number(mappedFile.source_last_modified);
         const hasRecordedModified = recordedModified !== null && Number.isFinite(recordedModified);
         const legacyRecordIsCurrent = mappedFile && !hasRecordedModified && Date.parse(mappedFile.updated_at) >= local.lastModified;
         const unchanged = Boolean(mappedFile && mappedFile.size_bytes === local.size && (hasRecordedModified ? recordedModified === local.lastModified : legacyRecordIsCurrent));
         if (unchanged && mappedFile) {
           if (!hasRecordedModified) {
-            const { data: registered, error: registerError } = await supabase.functions.invoke('viae-drive-connector', { body: { action: 'register', path: item.fileAsset.key, fileId: mappedFile.drive_file_id, fileName: mappedFile.file_name, mimeType: mappedFile.mime_type, sizeBytes: local.size, sourceLastModified: local.lastModified } });
+            const { data: registered, error: registerError } = await supabase.functions.invoke('viae-drive-connector', { body: { action: 'register', path: mappedFile?.relative_path ?? item.download.file, fileId: mappedFile.drive_file_id, fileName: mappedFile.file_name, mimeType: mappedFile.mime_type, sizeBytes: local.size, sourceLastModified: local.lastModified } });
             if (registerError || registered?.error) throw new Error(registered?.error || registerError?.message || 'MIK could not save the file record.');
           }
           summary.unchanged++;
@@ -164,7 +170,7 @@ export function useViaeGoogleDrive(canEdit: boolean, showMessage: (message: stri
         }
         if (local.size === 0) { const response = await fetch(uploadUrl, { method: 'PUT', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Range': 'bytes */0' } }); if (response.ok) uploadedFile = await response.json(); }
         if (!uploadedFile?.id) throw new Error(`Google Drive did not confirm ${local.name}. Please retry the sync.`);
-        const { data: registered, error: registerError } = await supabase.functions.invoke('viae-drive-connector', { body: { action: 'register', path: item.fileAsset.key, fileId: uploadedFile.id, fileName: uploadedFile.name || item.fileAsset.filename, mimeType: uploadedFile.mimeType || metadata.mimeType, sizeBytes: local.size, sourceLastModified: local.lastModified } });
+        const { data: registered, error: registerError } = await supabase.functions.invoke('viae-drive-connector', { body: { action: 'register', path: mappedFile?.relative_path ?? item.download.file, fileId: uploadedFile.id, fileName: uploadedFile.name || item.fileAsset.filename, mimeType: uploadedFile.mimeType || metadata.mimeType, sizeBytes: local.size, sourceLastModified: local.lastModified } });
         if (registerError || registered?.error) throw new Error(registered?.error || registerError?.message || 'MIK could not save the file record.');
         if (mappedFile || existingId) summary.updated++;
         else summary.added++;
@@ -174,14 +180,17 @@ export function useViaeGoogleDrive(canEdit: boolean, showMessage: (message: stri
     finally { setBusy(false); setProgress(''); }
   }, [busy, call, canEdit, connected, folder, refresh, showMessage]);
 
-  const download = useCallback(async (path: string) => {
+  const download = useCallback(async (fileId: string) => {
     const { data: session } = await supabase.auth.getSession();
     if (!session.session?.access_token) throw new Error('Sign in to MIK first.');
-    const response = await fetch(`${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/viae-drive-download`, { method: 'POST', headers: { Authorization: `Bearer ${session.session.access_token}`, apikey: process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) });
+    const response = await fetch(`${process.env.EXPO_PUBLIC_SUPABASE_URL}/functions/v1/viae-drive-download`, { method: 'POST', headers: { Authorization: `Bearer ${session.session.access_token}`, apikey: process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, 'Content-Type': 'application/json' }, body: JSON.stringify({ fileId }) });
     if (!response.ok) { const info = await response.json().catch(() => ({})); throw new Error(info.error || 'The Drive file could not be downloaded.'); }
-    const blob = await response.blob(), name = decodeURIComponent(response.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] || path.split('/').pop() || 'VIAE-file');
+    const blob = await response.blob(), name = decodeURIComponent(response.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] || 'VIAE-file');
     const url = URL.createObjectURL(blob), link = document.createElement('a'); link.href = url; link.download = name; document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }, []);
 
-  return { connected, email, files, fileMap, busy, progress, hasFolder: Boolean(folder), pickerSupported: Boolean(picker), connect, chooseFolder, uploadAll, download, refresh };
+  const catalogueFiles = useCallback(async (catalogueId: string) => (await call('catalogue_files', { catalogueId })).files as WorkingFileLink[], [call]);
+  const audit = useCallback(async () => await call('audit') as DriveAudit, [call]);
+
+  return { connected, email, files, catalogueFiles, audit, busy, progress, hasFolder: Boolean(folder), pickerSupported: Boolean(picker), connect, chooseFolder, uploadAll, download, refresh };
 }

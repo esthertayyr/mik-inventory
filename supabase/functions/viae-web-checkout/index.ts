@@ -2,6 +2,8 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {createClient} from "npm:@supabase/supabase-js@2.49.4";
 import {sendViaeGmail} from '../_shared/viae-email.ts';
 import {resolveCatalogueBundle} from '../_shared/viae-bundle-files.ts';
+import {withDriveIds,workingFileKey} from '../_shared/viae-drive.ts';
+import {createDelivery,LINK_DAYS,LINK_DOWNLOADS} from '../_shared/viae-delivery.ts';
 const BUSINESS='3fe4c82d-a659-406b-b290-32d8a49f2bdf';
 const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'content-type, authorization, apikey, x-viae-test-key, x-viae-worker','Access-Control-Allow-Methods':'POST, OPTIONS'};
 const json=(v:unknown,s=200)=>Response.json(v,{status:s,headers:{...cors,'Cache-Control':'no-store'}});
@@ -40,12 +42,12 @@ Deno.serve(async req=>{
  if(body.market==='INT'&&php>0){const usd=await admin.rpc('viae_usd_price',{p_php:php,p_override:selection.format==='digital'?p.digital_price_usd_override:null});check(usd.error);price=Number(usd.data);}
  if(selection.format==='printed'||!price)manual=true;
  const resolved=selection.format==='digital'?await resolveCatalogueBundle(admin,p):{files:[],components:[]};
- const files=resolved.files;
+ const files=await withDriveIds(admin,resolved.files);
  if(selection.format==='digital'&&(!p.source_metadata?.private_master_ready||!files.length))manual=true;
- if(selection.format==='digital')for(const file of files){if(typeof file.storage_key!=='string')manual=true;}
+ if(selection.format==='digital')for(const file of files){if(!workingFileKey(file))manual=true;}
  subtotal+=price*selection.quantity;
  if(p.category!=='Generators'&&p.category!=='Generator'){eligible+=selection.quantity;eligibleTotal+=price*selection.quantity;}
- items.push({id:p.id,code:p.catalogue_code,title:p.display_title||p.title,format:selection.format,quantity:selection.quantity,pricePhp:php,price,files:selection.format==='digital'?files:[],bundleComponents:resolved.components});
+ items.push({id:p.id,code:p.catalogue_code,title:p.display_title||p.title,format:selection.format,quantity:selection.quantity,pricePhp:php,price,files:selection.format==='digital'?files:[],bundleComponents:resolved.components,fulfilment:p.source_metadata?.purchase_fulfilment||null});
  }
  if(eligible>=5)manual=true;
  const discount=eligible>=3&&eligible<5?Math.round(eligibleTotal*5)/100:0;const amount=Math.round((subtotal-discount)*100)/100;
@@ -56,12 +58,13 @@ Deno.serve(async req=>{
  }
  let order:any;
  const worker=['delivery','recover'].includes(body.action);
- const staff=body.action==='confirm_maya';
- if(staff){const authorization=req.headers.get('authorization')||'';const user=await admin.auth.getUser(authorization.replace(/^Bearer /i,''));if(user.error||!user.data.user)return json({error:'Sign in to MIK first'},401);const scoped=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_ANON_KEY')!,{global:{headers:{Authorization:authorization}}});const permission=await scoped.rpc('has_shop_permission',{p_business_id:BUSINESS,p_permission:'sales'});if(permission.data!==true)return json({error:'VIAE sales access required'},403);}
+ const staff=['confirm_maya','resend_files'].includes(body.action);let staffId='';
+ if(staff){const authorization=req.headers.get('authorization')||'';const user=await admin.auth.getUser(authorization.replace(/^Bearer /i,''));if(user.error||!user.data.user)return json({error:'Sign in to MIK first'},401);const scoped=createClient(Deno.env.get('SUPABASE_URL')!,Deno.env.get('SUPABASE_ANON_KEY')!,{global:{headers:{Authorization:authorization}}});const permission=await scoped.rpc('has_shop_permission',{p_business_id:BUSINESS,p_permission:'sales'});if(permission.data!==true)return json({error:'VIAE sales access required'},403);staffId=user.data.user.id;}
  if(worker){const key=await admin.rpc('viae_email_worker_key');if(req.headers.get('x-viae-worker')!==key.data||!key.data)return json({error:'Server access required'},403);}
  const saved=await admin.from('viae_web_orders').select('*').eq('id',body.orderId).single();if(saved.error)return json({error:'Order not found'},404);order=saved.data;
  if(!worker&&!staff&&(typeof body.buyerKey!=='string'||order.buyer_key_hash!==await hash(body.buyerKey)))return json({error:'Order access denied'},403);
  if(!worker&&!staff&&order.test_mode!==test)return json({error:'Checkout mode mismatch'},403);
+ if(body.action==='resend_files'){const restarted=await admin.rpc('restart_viae_delivery',{p_order:order.id,p_user:staffId,p_revision:Number(body.revision)});if(restarted.error)return json({error:restarted.error.message},409);return json({queued:true});}
  if(staff){if(order.method!=='Maya'||!['proof_review','receipt_accepted','delivered','paid'].includes(order.status))return json({error:'A Maya receipt is required first'},409);const update=await admin.from('viae_web_orders').update({bank_confirmed:true,bank_confirmed_at:new Date().toISOString(),payment_accepted_at:order.payment_accepted_at||new Date().toISOString(),evidence_source:order.evidence_source||'maya_manual_confirmation',status:order.email_id?'delivered':'paid'}).eq('id',order.id);check(update.error);if(!order.test_mode){const sale=await admin.rpc('record_viae_web_sale',{p_order:order.id});check(sale.error);}const q=await admin.from('viae_email_jobs').upsert({business_id:BUSINESS,kind:'customer_order',reference_id:order.id},{onConflict:'kind,reference_id',ignoreDuplicates:true});check(q.error);return json({confirmed:true});}
  if(['create','capture','recover'].includes(body.action)&&order.promo_id&&new Date(order.promo_expires_at).getTime()<Date.now())return json({error:'This checkout expired. Please start a new checkout.'},409);
  if(body.action==='create'){
@@ -94,12 +97,10 @@ Deno.serve(async req=>{
  }
  if(body.action==='delivery'){
  if(!order.payment_accepted_at||!['paid','receipt_accepted','delivered'].includes(order.status))return json({error:'Payment has not been accepted'},409);
- if(!order.delivery){const files=Array.from(new Map(order.items.flatMap((i:any)=>i.files).map((f:any)=>[f.storage_key,f])).values());const delivery=[];
- for(const f of files as any[]){const token=random(),filename=String(f.file).split(/[\\/]/).pop();const grant=await admin.from('viae_customer_downloads').insert({business_id:BUSINESS,web_order_id:order.id,token_hash:await hash(token),relative_path:f.storage_key,file_name:filename,test_mode:order.test_mode,payment_verified:true,expires_at:new Date(Date.now()+7*86400000).toISOString(),download_limit:20});check(grant.error);delivery.push({name:filename,key:f.storage_key,bytes:f.bytes,url:Deno.env.get('SUPABASE_URL')+'/functions/v1/viae-customer-download?token='+token});}
+ if(!order.delivery){const delivery=await createDelivery(admin,order);
  const u=await admin.from('viae_web_orders').update({delivery}).eq('id',order.id).select().single();check(u.error);order=u.data;}
  if(!order.email_id){const termsFile=order.checkout_consent?.termsVersion==='2026-12-04-v1.1'?'VIAE-Purchase-Terms-v1.1.md':'VIAE-Purchase-Terms-v1.md';const terms=await fetch('https://viaeph.com/viae-studio/'+termsFile);if(!terms.ok)throw new Error('Purchase terms unavailable');const attachments:any[]=[{filename:termsFile,content:base64(new Uint8Array(await terms.arrayBuffer()))}];
- if(order.delivery.reduce((n:number,f:any)=>n+Number(f.bytes||0),0)<12000000){for(const f of order.delivery){const blob=await admin.storage.from('viae-catalogue-files').download(f.key);check(blob.error);attachments.push({filename:f.name,content:base64(new Uint8Array(await blob.data.arrayBuffer()))});}}
- const mail=await sendViaeGmail(admin,{to:[order.email],subject:(order.test_mode?'[TEST] ':'')+'Your VIAE files / '+order.id.slice(0,8).toUpperCase(),title:'Your files are ready.',text:['Hello '+order.name+',','Thank you for your purchase.','ITEMS PURCHASED',...order.items.flatMap((i:any)=>[i.title+' / Digital File / Quantity '+i.quantity,...(i.bundleComponents||[]).map((c:any)=>'  Included: '+c.title)]),'TOTAL AMOUNT PAID: '+order.currency+' '+Number(order.amount).toFixed(2),...(order.promo_code?['Promo code: '+order.promo_code]:[]),'Download your working files below. Links expire in seven days. Large files are supplied through private download links.',...order.delivery.map((f:any)=>f.name+'\n'+f.url),order.checkout_consent?.commercialLicenseIncluded?'Commercial License included in your purchase. Your license and purchase terms are attached.':'Your purchase terms are attached.','Share a photo or video of your purchased item with us on Facebook to receive a promo code for your next purchase. Message VIAE and include your order reference.','https://www.facebook.com/viae.ph/'].join('\n\n'),attachments});const u=await admin.from('viae_web_orders').update({email_id:mail.id,email_error:null,status:'delivered'}).eq('id',order.id).select().single();check(u.error);order=u.data;
+ const mail=await sendViaeGmail(admin,{to:[order.email],subject:(order.test_mode?'[TEST] ':'')+'Your VIAE files / '+order.id.slice(0,8).toUpperCase(),title:order.delivery.length?'Your files are ready.':'Your order is confirmed.',text:['Hello '+order.name+',','Thank you for your purchase.','ITEMS PURCHASED',...order.items.flatMap((i:any)=>[i.title+' / Digital File / Quantity '+i.quantity,...(i.bundleComponents||[]).map((c:any)=>'  Included: '+c.title)]),'TOTAL AMOUNT PAID: '+order.currency+' '+Number(order.amount).toFixed(2),...(order.promo_code?['Promo code: '+order.promo_code]:[]),...(order.delivery.length?['YOUR FILES\nEach link opens a VIAE download page. No Google account is needed. Links work for '+LINK_DAYS+' days and '+LINK_DOWNLOADS+' downloads per file, and are for you only.']:[]),...order.delivery.map((f:any)=>f.name+'\n'+f.url),order.checkout_consent?.commercialLicenseIncluded?'Commercial License included in your purchase. Your license and purchase terms are attached.':'Your purchase terms are attached.','Share a photo or video of your purchased item with us on Facebook to receive a promo code for your next purchase. Message VIAE and include your order reference.','https://www.facebook.com/viae.ph/'].join('\n\n'),attachments});const u=await admin.from('viae_web_orders').update({email_id:mail.id,email_error:null,status:'delivered'}).eq('id',order.id).select().single();check(u.error);order=u.data;
  }
  // Retry the merchant notice independently if the customer's email was already sent.
  const original=await admin.from('viae_form_submissions').select('details').eq('id',order.id).single();check(original.error);

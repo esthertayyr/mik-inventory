@@ -1,5 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
+import { resolveCatalogueBundle } from '../_shared/viae-bundle-files.ts';
+import { driveFileProblem, driveProblemText, driveToken, withDriveIds } from '../_shared/viae-drive.ts';
 
 const BUSINESS = "3fe4c82d-a659-406b-b290-32d8a49f2bdf";
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -46,6 +48,24 @@ Deno.serve(async req => {
       const { data: files } = await admin.from("viae_drive_files").select("relative_path,drive_file_id,file_name,mime_type,size_bytes,source_last_modified,updated_at").eq("business_id", BUSINESS);
       return json({ connected: true, canConnect: isOwner, email: connection.google_email, folderId: connection.drive_folder_id, connectedAt: connection.connected_at, files: files || [] });
     }
+    // The working files of one catalogue record, found by its record ID and checked in Drive.
+    if (action === "catalogue_files") {
+      const { data: product, error } = await admin.from("viae_design_catalogue").select("*").eq("business_id", BUSINESS).eq("id", String(body.catalogueId || "")).maybeSingle();
+      if (error || !product) return fail("This catalogue item was not found.", 404);
+      const files = await withDriveIds(admin, (await resolveCatalogueBundle(admin, product)).files);
+      if (!files.length) return json({ files: [] });
+      const token = await driveToken(admin);
+      const ids = files.map((file: any) => file.drive_file_id).filter(Boolean);
+      const { data: registered, error: registryError } = await admin.from("viae_drive_files").select("drive_file_id,relative_path").eq("business_id", BUSINESS).in("drive_file_id", ids);
+      if (registryError) throw registryError;
+      const paths = new Map<string, string[]>();
+      for (const row of registered || []) paths.set(row.drive_file_id, [...(paths.get(row.drive_file_id) || []), row.relative_path]);
+      return json({ files: await Promise.all(files.map(async (file: any) => {
+        const id = file.drive_file_id || null;
+        const problem = id && paths.has(id) && !paths.get(id)!.some(path => path === file.file || path === file.storage_key) ? "path_mismatch" : await driveFileProblem(token, file, true);
+        return { id, name: String(file.file || file.label || "VIAE file").split(/[\\/]/).pop(), productId: file.catalogue_id, productCode: file.catalogue_code, productTitle: file.product_title, registered: paths.has(id), url: id ? `https://drive.google.com/file/d/${encodeURIComponent(id)}/view` : null, problem: problem ? driveProblemText[problem] : null };
+      })) });
+    }
     if (!isOwner) return fail("Only a VIAE owner can connect Drive or upload files.", 403);
     if (action === "start") {
       const clientId = Deno.env.get("GOOGLE_CLIENT_ID");
@@ -71,6 +91,37 @@ Deno.serve(async req => {
       const result = await response.json();
       if (!response.ok || !result.access_token) throw new Error("Google Drive could not refresh its short-lived connection. Reconnect Drive in MIK.");
       return json({ accessToken: result.access_token, expiresIn: result.expires_in, folderId: connection.drive_folder_id });
+    }
+    // Checks every listing at once, before the stored copies are retired.
+    if (action === "audit") {
+      const { data: products, error } = await admin.from("viae_design_catalogue").select("*").eq("business_id", BUSINESS).eq("source_present", true).eq("internal_only", false).neq("website_status", "archived").limit(1000);
+      if (error) throw error;
+      const token = await driveToken(admin), library = new Map<string, any>();
+      let page = "";
+      do {
+        const response = await fetch(`https://www.googleapis.com/drive/v3/files?pageSize=1000&fields=nextPageToken,files(id,size,trashed)${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`, { headers: { Authorization: `Bearer ${token}` } });
+        if (!response.ok) return fail(driveProblemText.drive_error, 502);
+        const result = await response.json();
+        for (const file of result.files || []) library.set(file.id, file);
+        page = result.nextPageToken || "";
+      } while (page);
+      const issues: Array<{ code: string; title: string; issue: string }> = [], unique = new Set<string>();
+      for (const product of products || []) {
+        const report = (issue: string) => issues.push({ code: product.catalogue_code, title: product.display_title || product.title, issue });
+        try {
+          const files = await withDriveIds(admin, (await resolveCatalogueBundle(admin, product)).files);
+          if (!files.length && product.category !== "Generator") report("No working file is linked.");
+          for (const file of files) {
+            const found = file.drive_file_id ? library.get(file.drive_file_id) : null;
+            if (!file.drive_file_id) report(driveProblemText.missing_id);
+            else if (!found) report(driveProblemText.not_found);
+            else if (found.trashed) report(driveProblemText.trashed);
+            else if (file.bytes && Number(found.size) !== Number(file.bytes)) report(driveProblemText.size_mismatch);
+            else unique.add(file.drive_file_id);
+          }
+        } catch (problem) { report(problem instanceof Error ? problem.message : "Files could not be resolved."); }
+      }
+      return json({ products: products?.length || 0, files: unique.size, issues });
     }
     if (action === "register") {
       const path = String(body.path || "");
