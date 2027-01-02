@@ -260,6 +260,11 @@ await test('historical order: old link still reads its stored copy; resend uses 
 await test('G007 stays a manual licence order and no generator file is created', async () => {
   const o = await prepare(['G007']); assert.equal(o.manual, true); assert.deepEqual((await order(o.id)).items[0].files, []);
 });
+await test('licensed generator with an HTML file: buyer gets that file through a private link', async () => {
+  const g = { ...asset('G002'), file: 'generators/G002 - Phone Grip Generator.html' }; await add('G002', 'Generator', [g], { purchase_fulfilment: 'member_licence_activation' });
+  const o = await prepare(['G002']); assert.equal(o.manual, false); await pay(o.id); await work(); const t = links(mails.at(-1)); assert.equal(t.length, 1);
+  const f = await open(t[0]); assert.equal(f.status, 200); assert.match(f.name, /^attachment; filename="G002 - Phone Grip Generator\.html"/);
+});
 await test('MIK buttons: found by catalogue record ID, grouped for Full Sets, problems explained', async () => {
   const files = (id, t = 'sales-token') => call('viae-drive-connector', { action: 'catalogue_files', catalogueId: id }, { authorization: `Bearer ${t}` });
   assert.equal((await files(single.id, 'stranger-token')).status, 403);

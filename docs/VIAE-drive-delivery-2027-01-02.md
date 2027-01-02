@@ -36,10 +36,10 @@ Drive sync now updates the file whose ID is in the catalogue. Before, it searche
 
 ## Test evidence
 
-`scripts/test-viae-drive-delivery.mjs` runs the real functions and this migration on a local Postgres. Google, Gmail and PayPal are stand-ins. Result: **19 of 19 passed**.
+`scripts/test-viae-drive-delivery.mjs` runs the real functions and this migration on a local Postgres. Google, Gmail and PayPal are stand-ins. Result: **20 of 20 passed**.
 
 - Payment: nothing is released when the browser says paid but PayPal does not. Maya waits for staff.
-- Purchases: one file, several files, Full Set, and a Full Set plus one of its parts.
+- Purchases: one file, several files, Full Set, a Full Set plus one of its parts, and a licensed generator with an HTML file.
 - Email: correct buyer, items, total, terms attached, no design attachment, no Google link.
 - Retries: two Gmail failures, then one email, the same links and one sale. An interrupted delivery reuses its links.
 - Access: 5-download limit, expiry, invalid links, refund, Drive outage (not counted), trashed file.
@@ -69,6 +69,6 @@ MIK type check and the website production build passed. Both screens and the dow
 
 Do not remove Supabase files until step 6 passes and older orders have been checked.
 
-## Decision for the owner
+## Owner decision: generators G002 to G006
 
-G002 to G006 have HTML source files linked in the catalogue. Checkout already treated them as deliverable files, and this branch keeps that. If these should be licence access only, decide before release. G007 is unchanged: no file, and its orders still need manual confirmation.
+Decided by the owner on 2 January 2027: keep sending the HTML file to buyers, as checkout already does. Each buyer gets it through the same private link, and licence activation is unchanged. G007 has no file, and its orders still need manual confirmation.
